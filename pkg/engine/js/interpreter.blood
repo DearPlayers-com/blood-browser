@@ -296,6 +296,10 @@ priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { j
 }
 
 priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    // Keep counters and cooldowns across throws handled in this
+    // activation. A nested call borrows the outer mapping lease.
+    let lease = rt.tier.is_empty() && jsjit.RunGenerated.enabled()
+    defer { if lease && !rt.tier.is_empty() { release_tier(mut rt) } }
     loop {
         let result = try dispatch(mut rt, depth)
         match result {
@@ -343,6 +347,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
     let step = std.mem.same_type<T,u8>()
     let cold = std.mem.same_type<T,u16>()
     let initial = fi
+    let retired = cold && frame.func < rt.tier[3].len() && rt.tier[3][frame.func] > 3
     let number = frame.func
     let previous = NIL
     let ticks = 0u64
@@ -351,7 +356,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
         // The ordinary specialization has neither a step flag nor a
         // counter. Cold tier code stays here until a call/return or edge.
         if step || cold {
-            if previous != NIL && (step || fi != initial || frame.func != number || pc <= previous) {
+            if previous != NIL && (step || fi < initial || (!retired && (fi != initial || frame.func != number || pc <= previous))) {
                 rt.frames[fi].pc = pc
                 return EMPTY
             }
@@ -1042,13 +1047,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                                 continue
                             }
                         } else if q != 0 {
-                            let v = if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, base + b, c)? }
-                                else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, base + b, c)? }
-                                else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, base + b, c)? }
-                                else if q == Q_JOIN { quick_join(mut rt, base + b, c)? }
-                                else if q == Q_REPLACE { quick_replace(mut rt, base + b, c)? }
-                                else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, base + b, c)? }
-                                else { quick_native(mut rt, q, base + b, c) }
+                            let v = quick_call(mut rt,q,base+b,c)?
                             if !v.is_empty() { rt.stack[dst] = v; continue }
                         } else if (rt.heap[f.ix() + 2] & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 &&
                             !rt.worlds && rt.realm == rt.host.bindings.realm &&
@@ -1783,3 +1782,13 @@ priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
     }
     false
 }
+
+@inline(always)
+priv fn quick_call(mut rt:Runtime,q:u8,window:u32,argc:u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, window, argc)? }
+    else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, window, argc)? }
+    else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, window, argc)? }
+    else if q == Q_JOIN { quick_join(mut rt, window, argc)? }
+    else if q == Q_REPLACE { quick_replace(mut rt, window, argc)? }
+    else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, window, argc)? }
+    else { quick_native(mut rt, q, window, argc) }}

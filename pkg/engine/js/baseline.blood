@@ -86,6 +86,25 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
                     m.jump(8,miss) // negative zero
                     m.bind(nonzero)
                 }
+                4 => {
+                    // Unsigned remainder is exact for nonnegative inputs.
+                    m.emit([0x85,0xc0])
+                    m.jump(8,miss)
+                    m.emit([0x85,0xf6])
+                    m.jump(14,miss)
+                    m.emit([0x52,0x31,0xd2,0xf7,0xf6,0x89,0xd0,0x5a])
+                }
+                6 | 7 | 8 => {
+                    m.emit([0x51,0x89,0xf1])
+                    if k == 6 { m.emit([0xd3,0xe0]) }
+                    else if k == 7 { m.emit([0xd3,0xf8]) }
+                    else { m.emit([0xd3,0xe8]) }
+                    m.bytes.push(0x59)
+                    if k == 8 {
+                        m.emit([0x85,0xc0])
+                        m.jump(8,miss)
+                    }
+                }
                 9 => m.emit([0x21,0xf0])
                 10 => m.emit([0x09,0xf0])
                 11 => m.emit([0x31,0xf0])
@@ -99,6 +118,32 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
     if k >= 12 && k <= 15 {
         let numbers = m.label()
         let identity = m.label()
+        // Strict comparison with a non-number is bit identity except
+        // for two strings or two BigInts. Loose comparison only takes
+        // this shortcut for identical tags that cannot coerce.
+        if k >= 14 {
+            let left_string = m.label()
+            check_tag(mut m,false,TAG_STRING)
+            m.jump(4,left_string)
+            check_tag(mut m,false,TAG_BIGINT)
+            m.jump(4,miss)
+            check_tag(mut m,false,TAG_SPECIAL)
+            m.jump(3,identity)
+            check_tag(mut m,true,TAG_SPECIAL)
+            m.jump(3,identity)
+            m.jump(16,numbers)
+            m.bind(left_string)
+            check_tag(mut m,true,TAG_STRING)
+            m.jump(5,identity)
+        } else {
+            let other = m.label()
+            check_tag(mut m,false,TAG_OBJECT)
+            m.jump(5,other)
+            check_tag(mut m,true,TAG_OBJECT)
+            m.jump(4,identity)
+            m.jump(16,miss)
+            m.bind(other)
+        }
         check_tag(mut m,false,TAG_STRING)
         m.jump(5,numbers)
         check_tag(mut m,true,TAG_STRING)
@@ -160,30 +205,70 @@ priv fn transfer_slot(mut m:jsjit.X64, dst:u32, read:bool) {
     }
 }
 
-priv fn property(mut m:jsjit.X64, site:Site, dst:u32, read:bool, miss:u32) {
+/// RAX is a checked receiver index. On hit it becomes the checked
+/// slot index. Keep RSI intact for INVOKE's receiver. No cached value
+/// or spill-list address survives an exit.
+priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u32) {
     let hit = m.label()
     if read && site.key == js.sym.LENGTH {
+        let other = m.label()
         m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-        m.jump(5,miss)
+        m.jump(5,other)
         heap_add(mut m,2,miss)
         m.jump(16,hit)
-    } else {
-        for i in 0u32..4 {
-            let off = site.slots[i]
-            if site.shapes[i] == 0 || off == 0 || off >= OVERFLOW_OFFSET ||
-                site.watched & ((if read { 1u8 } else { 17u8 }) << i.to_u8()) != 0 { continue }
-            let next = m.label()
-            m.emit([0x81,0x3c,0xc2])
-            m.word(site.shapes[i])
-            m.jump(5,next)
-            heap_add(mut m,off,miss)
-            m.jump(16,hit)
-            m.bind(next)
-        }
-        m.jump(16,miss)
+        m.bind(other)
     }
+    let transition = !read && site.holder == 0 && site.inherited != 0 &&
+        site.inherited < rt.shapes.len() && site.slot != 0 && site.slot < rt.shapes.len()
+    if transition || (read && site.holder != 0 && site.slot == DATA_SLOT && site.inherited != OF_STRING) {
+        let other = m.label()
+        m.emit([0x81,0x3c,0xc2])
+        m.word(site.inherited)
+        m.jump(5,other)
+        m.emit([0x41,0x81,0x79,112])
+        m.word(site.epoch)
+        m.jump(5,miss)
+        if transition {
+            m.emit([0xf6,0x44,0xc2,5,3]) // HF_WATCHED | HF_LAZY
+            m.jump(5,miss)
+            m.emit([0x49,0x89,0xc2])
+            heap_add(mut m,2+rt.shapes[site.inherited].count,miss)
+            m.emit([0x42,0xc7,0x04,0xd2])
+            m.word(site.slot)
+        } else {
+            m.bytes.push(0xb8)
+            m.word(site.holder)
+            bounded(mut m,miss)
+        }
+        m.jump(16,hit)
+        m.bind(other)
+    }
+    for i in 0u32..4 {
+        let off = site.slots[i]
+        let watched = site.watched & (1u8<<i.to_u8()) != 0
+        if site.shapes[i] == 0 || off == 0 ||
+            (!read && (watched || site.watched & (16u8<<i.to_u8()) != 0)) { continue }
+        let next = m.label()
+        m.emit([0x81,0x3c,0xc2])
+        m.word(site.shapes[i])
+        m.jump(5,next)
+        if watched {
+            m.emit([0x41,0x81,0x79,112])
+            m.word(site.epoch)
+            m.jump(5,miss)
+            m.bytes.push(0xb8)
+            m.word(off)
+            bounded(mut m,miss)
+        } else if off & OVERFLOW_OFFSET != 0 {
+            heap_add(mut m,1,miss)
+            m.emit([0x8b,0x44,0xc2,4])
+            heap_add(mut m,off & ~OVERFLOW_OFFSET,miss)
+        } else { heap_add(mut m,off,miss) }
+        m.jump(16,hit)
+        m.bind(next)
+    }
+    m.jump(16,miss)
     m.bind(hit)
-    transfer_slot(mut m,dst,read)
 }
 
 priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
@@ -296,16 +381,37 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         next_array(mut m,a,b,rt.intrinsics[rt.realm*INTRINSICS+F_ARRAY_ITERATOR_NEXT].bits,miss)
         return 3
     } else if (op == FINALLY || op == TRY) && f.regs > 1 {
-        m.emit([0x49,0x83,0x79,8,0])
+        // Save two pending handlers in order. Each carries its owner
+        // depth; logical handler depth includes these across calls.
+        m.emit([0x49,0x83,0xb9])
+        m.word(336)
+        m.bytes.push(0)
         m.jump(5,miss)
+        m.emit([0x49,0x8b,0x41,8,0x49,0x89,0x81])
+        m.word(336)
+        m.emit([0x49,0x8b,0x41,16,0x49,0x89,0x81])
+        m.word(344)
         m.slot(true,0,1)
         m.emit([0x49,0x89,0x41,16,0x41,0xc7,0x41,8])
         m.word(pc+1)
+        m.emit([0x41,0x8b,0x41,24,0x41,0x89,0x41,12,0x49,0xff,0x41,48])
     } else if op == END_TRY {
-        m.emit([0x49,0x83,0x79,8,0])
-        m.jump(4,miss)
-        m.emit([0x41,0xc7,0x41,8])
-        m.word(0)
+        m.emit([0x41,0x8b,0x41,24,0x41,0x39,0x41,12])
+        m.jump(5,miss)
+        m.emit([0x49,0x8b,0x81])
+        m.word(336)
+        m.emit([0x49,0x89,0x41,8,0x49,0x8b,0x81])
+        m.word(344)
+        m.emit([0x49,0x89,0x41,16,0x31,0xc0,0x49,0x89,0x81])
+        m.word(336)
+        m.emit([0x49,0xff,0x49,48])
+    } else if op == RESUME && a+1 < f.regs {
+        m.slot(true,0,a+1)
+        m.imm(6,UNDEFINED.bits)
+        m.emit([0x48,0x39,0xf0])
+        m.jump(5,miss)
+        m.slot(true,0,a)
+        m.slot(false,0,0)
     } else if op == MOV && b < f.regs {
         m.slot(true,0,b)
         m.slot(false,0,a)
@@ -320,7 +426,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         m.word(pc)
         m.emit([0x41,0xff,0xa1])
         m.word(136)
-    } else if (op == SCOPED || op == SET_SCOPED) && b < 16 && c < ENV_INLINE && f.regs > 1 {
+    } else if (op == SCOPED || op == SET_SCOPED) && b < 32 && c < 0x7fff_ffff && f.regs > 1 {
         let levels = if op == SCOPED { b } else { b>>1 }
         m.slot(true,0,1)
         m.emit([0x89,0xc0])
@@ -328,22 +434,100 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
             heap_add(mut m,2,miss)
             m.emit([0x8b,0x04,0xc2])
         }
-        heap_add(mut m,ENV_FIRST+c,miss)
-        m.imm(6,EMPTY.bits)
-        m.emit([0x48,0x39,0x34,0xc2])
-        m.jump(4,miss)
+        if c < ENV_INLINE { heap_add(mut m,ENV_FIRST+c,miss) }
+        else {
+            heap_add(mut m,1,miss)
+            m.emit([0x8b,0x44,0xc2,4])
+            heap_add(mut m,1+c-ENV_INLINE,miss)
+        }
+        if op == SCOPED || b&1 == 0 {
+            m.imm(6,EMPTY.bits)
+            m.emit([0x48,0x39,0x34,0xc2])
+            m.jump(4,miss)
+        }
         transfer_slot(mut m,a,op == SCOPED)
-    } else if (op == GET || op == PUT || op == INDEX || op == SETINDEX) && b < f.regs {
+    } else if (op == TO_KEY || op == TO_TEXT) && b < f.regs {
         m.slot(true,0,b)
+        check_tag(mut m,false,TAG_STRING)
+        m.jump(5,miss)
+        if op == TO_KEY {
+            m.emit([0x89,0xc0])
+            bounded(mut m,miss)
+            m.emit([0xf6,0x44,0xc2,5,(HF_ATOM>>40).to_u8()])
+            m.jump(4,miss)
+            m.slot(true,0,b)
+        }
+        if a != b { m.slot(false,0,a) }
+    } else if (op == JDEF || op == JNULL) && b >= d.next && b < f.end {
+        m.slot(true,0,a)
+        if op == JNULL { m.emit([0x48,0x83,0xc8,1]) }
+        m.imm(6,if op == JNULL { NULL.bits } else { UNDEFINED.bits })
+        m.emit([0x48,0x39,0xf0])
+        m.jump(if op == JNULL { 4 } else { 5 },target)
+    } else if (op == GET || op == PUT || op == INDEX || op == SETINDEX) && b < f.regs {
+        let complete = m.label()
+        m.slot(true,0,b)
+        if op == GET && rt.sites[f.first_site+c].key == js.sym.LENGTH {
+            let other = m.label()
+            check_tag(mut m,false,TAG_STRING)
+            m.jump(5,other)
+            m.emit([0x89,0xc0])
+            bounded(mut m,miss)
+            m.emit([0x8b,0x04,0xc2])
+            box_int(mut m,a)
+            m.jump(16,complete)
+            m.bind(other)
+        }
         check_tag(mut m,false,TAG_OBJECT)
         m.jump(5,miss)
         m.emit([0x89,0xc0])
         bounded(mut m,miss)
         if op == GET || op == PUT {
-            property(mut m,rt.sites[f.first_site+c],a,op == GET,miss)
+            property_index(mut m,rt,rt.sites[f.first_site+c],op == GET,miss)
+            transfer_slot(mut m,a,op == GET)
         } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
         else { return 1 }
+        m.bind(complete)
         return 3
+    } else if op == UN && b < f.regs && c == 2 {
+        m.slot(true,0,b)
+        let yes = m.label()
+        let store = m.label()
+        branch_truth(mut m,true,yes,miss)
+        m.imm(0,TRUE.bits)
+        m.jump(16,store)
+        m.bind(yes)
+        m.imm(0,FALSE.bits)
+        m.bind(store)
+        m.slot(false,0,a)
+    } else if op == UN && b < f.regs && c == 4 {
+        m.slot(true,0,b)
+        let store = m.label()
+        let string = m.label()
+        let number = m.label()
+        let object = m.label()
+        check_tag(mut m,false,TAG_STRING)
+        m.jump(4,string)
+        check_tag(mut m,false,TAG_SPECIAL)
+        m.jump(2,number)
+        check_tag(mut m,false,TAG_OBJECT)
+        m.jump(5,miss)
+        m.emit([0x89,0xc0])
+        bounded(mut m,miss)
+        m.emit([0x80,0x7c,0xc2,4,CLASS_OBJECT])
+        m.jump(4,object)
+        m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
+        m.jump(5,miss)
+        m.bind(object)
+        m.imm(0,js.sym.OBJECT.bits)
+        m.jump(16,store)
+        m.bind(number)
+        m.imm(0,js.sym.NUMBER.bits)
+        m.jump(16,store)
+        m.bind(string)
+        m.imm(0,js.sym.STRING.bits)
+        m.bind(store)
+        m.slot(false,0,a)
     } else if op == AS_NUM && b < f.regs {
         m.slot(true,0,b)
         check_tag(mut m,false,TAG_INT)
@@ -405,19 +589,11 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         let skip = m.label()
         if op != JMP {
             m.slot(true,0,a)
-            m.imm(6,if op == JEMPTY { EMPTY.bits } else if op == JF { FALSE.bits } else { TRUE.bits })
-            m.emit([0x48,0x39,0xf0])
-            if op == JEMPTY { m.jump(5,skip) } else {
-                let take = m.label()
-                m.jump(4,take)
-                m.emit([0x48,0x83,0xf6,1,0x48,0x39,0xf0])
-                m.jump(4,skip)
-                check_tag(mut m,false,TAG_INT)
-                m.jump(5,miss)
-                m.emit([0x85,0xc0])
-                m.jump(if op == JF { 5 } else { 4 },skip)
-                m.bind(take)
-            }
+            if op == JEMPTY {
+                m.imm(6,EMPTY.bits)
+                m.emit([0x48,0x39,0xf0])
+                m.jump(5,skip)
+            } else { branch_truth(mut m,op == JF,skip,miss) }
         }
         if b < d.next {
             m.emit([0x41,0x83,0xf8,1])
@@ -547,11 +723,12 @@ priv fn next_array(mut m:jsjit.X64, dst:u32, state:u32, expected:u64, miss:u32) 
     m.emit([0x4a,0xff,0x04,0xda])
 }
 
-/// One pending handler in the control slice. A side exit publishes it
+/// Pending handlers in the control slice. A side exit publishes it
 /// before any interpreter operation, including GC and exception handling.
-pub fn baseline_publish_handler(mut rt:Runtime, pending:u64, env:u64) {
+pub fn baseline_publish_handler(mut rt:Runtime, entry:u64, pending:u64, env:u64) {
     let d = decode_base(rt,(pending-1).to_u32())
-    rt.handlers.push(Handler { frame:(rt.frames.len()-1).to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[rt.frames.len()-1].base+d.a, cleanup:d.op == FINALLY })
+    let owner = entry+(pending>>32)-1
+    rt.handlers.push(Handler { frame:owner.to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[owner].base+d.a, cleanup:d.op == FINALLY })
 }
 
 
@@ -569,26 +746,13 @@ priv fn native_site(mut m:jsjit.X64,rt:Runtime,f:Func,pc:u32,d:BaselineOp,miss:u
         argc = if parameter == 0 { 0 } else { 1 }
         if parameter == 0 { parameter = 255 }
         else if parameter > f.regs { return 1 }
-        let own = s.inline_offset != 0 && s.shapes[0] != 0
-        if d.b >= f.regs || (!own && (s.holder == 0 || s.slot != DATA_SLOT || s.inherited == OF_STRING)) { return 1 }
+        if d.b >= f.regs { return 1 }
         m.slot(true,6,d.b)
         check_tag(mut m,true,TAG_OBJECT)
         m.jump(5,miss)
         m.emit([0x89,0xf0])
         bounded(mut m,miss)
-        m.emit([0x81,0x3c,0xc2])
-        m.word(if own { s.shapes[0] } else { s.inherited })
-        m.jump(5,miss)
-        if own {
-            heap_add(mut m,s.inline_offset,miss)
-        } else {
-            m.emit([0x41,0x81,0x79,112])
-            m.word(s.epoch)
-            m.jump(5,miss)
-            m.bytes.push(0xb8)
-            m.word(s.holder)
-            bounded(mut m,miss)
-        }
+        property_index(mut m,rt,s,true,miss)
         m.emit([0x48,0x8b,0x04,0xc2])
     } else {
         if window > 255 || window+1 >= f.regs { return 1 }
@@ -716,4 +880,30 @@ priv fn literal_cell(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) ->
     m.emit([0x48,0x09,0xf0])
     m.slot(false,0,d.a)
     true
+}
+
+/// Branch on ToBoolean without calling user code. Leave doubles and
+/// other tags to the shared interpreter arm.
+priv fn branch_truth(mut m:jsjit.X64, truth:bool, target:u32, miss:u32) {
+    let integer = m.label()
+    let special = m.label()
+    let test = m.label()
+    check_tag(mut m,false,TAG_INT)
+    m.jump(4,integer)
+    check_tag(mut m,false,TAG_SPECIAL)
+    m.jump(4,special)
+    check_tag(mut m,false,TAG_OBJECT)
+    m.jump(5,miss)
+    m.emit([0x89,0xc0])
+    bounded(mut m,miss)
+    m.emit([0x80,0x7c,0xc2,4,CLASS_HOST_ALL])
+    m.jump(16,test)
+    m.bind(special)
+    m.emit([0x83,0xf0,3])
+    // Zero iff true; invert the sense used by the integer case.
+    m.emit([0x0f,0x94,0xc0,0x0f,0xb6,0xc0])
+    m.bind(integer)
+    m.emit([0x85,0xc0])
+    m.bind(test)
+    m.jump(if truth { 5 } else { 4 },target)
 }

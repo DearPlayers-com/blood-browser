@@ -138,7 +138,6 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode<u32>(mut rt,entry)? }
         rt.tier[0][28] = rt.realm.to_u64()
     }
-    defer { if owner && rt.tier[0][27] == 0 { release_tier(mut rt) } }
     let realm = rt.tier[0][28].to_u32()
     let hot_edge = true
     let sampled = 0u64
@@ -198,8 +197,12 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             rt.tier[0] = move control
             rt.frames.truncate(entry+rt.tier[0][3])
             rt.top = rt.tier[0][4].to_u32()
+            if rt.tier[0][42] != 0 {
+                baseline_publish_handler(mut rt,entry,rt.tier[0][42],rt.tier[0][43])
+                rt.tier[0][42] = 0
+            }
             if rt.tier[0][1] != 0 {
-                baseline_publish_handler(mut rt,rt.tier[0][1],rt.tier[0][2])
+                baseline_publish_handler(mut rt,entry,rt.tier[0][1],rt.tier[0][2])
                 rt.tier[0][1] = 0
             }
             let reason = (packet>>24)&255
@@ -229,7 +232,9 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-            v = dispatch_mode<u8>(mut rt,entry)?
+            if !resume_builtin(mut rt,(packet>>32).to_u32())? {
+                v = dispatch_mode<u8>(mut rt,entry)?
+            }
         }
         if !v.is_empty() {
             return v
@@ -284,4 +289,46 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
     rt.tier[0][41] += attempts
     for i in 0..4 { rt.tier[0][counter+i] = 0 }
     rt.tier[3][n] = 65539
+}
+
+/// Only consume an exit if every guard preceding an observable effect
+/// has succeeded. A miss can still enter the original arm unchanged.
+priv fn resume_builtin(mut rt:Runtime,pc:u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
+    let i = pc.to_u64()*3
+    let tail = rt.tier[5][i+2]
+    let op = tail.to_u32()
+    if (op != CALL && op != INVOKE && op != BARE_CALL) || rt.fuel <= 1 { return false }
+    let fi = rt.frames.len()-1
+    let frame = rt.frames[fi]
+    let pair = rt.tier[5][i+1]
+    let dst = frame.base+(rt.tier[5][i]>>32).to_u32()
+    let window = frame.base+pair.to_u32()
+    let argc = (pair>>32).to_u32()
+    let value = rt.stack[window]
+    let f = value
+    let param = 0u32
+    if op == INVOKE {
+        let site = frame.first_site+argc
+        let hit = cached_slot(mut rt,site,value,true)
+        if hit == 0 || hit == NIL { return false }
+        f = rt.val(hit)
+        window = frame.base+rt.sites[site].scratch.to_u32()
+        param = rt.sites[site].parameter.to_u32()
+        argc = if param == 0 { 0 } else { 1 }
+    }
+    if rt.class_of(f) != CLASS_NATIVE { return false }
+    let q = quick_number(rt,f)
+    if !((q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE || (q >= Q_SET_ADD && q <= Q_MAP_HAS) ||
+        q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY || q == Q_RX_TEST || q == Q_RX_EXEC || q == Q_JOIN || q == Q_REPLACE) { return false }
+    rt.frames[fi].pc = (tail>>32).to_u32()
+    if op == INVOKE {
+        rt.stack[window] = f
+        rt.stack[window+1] = value
+        if param != 0 { rt.stack[window+2] = rt.stack[frame.base+param-1] }
+    } else if op == BARE_CALL { rt.stack[window+1] = UNDEFINED }
+    rt.fuel -= 1
+    let result = quick_call(mut rt,q,window,argc)?
+    if result.is_empty() { result = native_window(mut rt,f,window+2,argc)? }
+    rt.stack[dst] = result
+    true
 }

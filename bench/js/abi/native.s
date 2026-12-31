@@ -8,8 +8,6 @@ push r14
 push r15
 cmp r8d,1
 jbe fail
-cmp QWORD PTR [r9+8],0
-jne fail
 mov rbp,[r9+24]
 cmp rbp,[rsp+72]
 jae fail

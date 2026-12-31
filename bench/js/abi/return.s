@@ -1,6 +1,4 @@
 .intel_syntax noprefix
-cmp QWORD PTR [r9+8],0
-jne fail
 mov rax,[r9+24]
 cmp rax,1
 jbe fail
