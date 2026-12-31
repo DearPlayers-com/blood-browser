@@ -109,6 +109,13 @@ priv fn plain_flags(mut rt: Runtime, o: Value) -> Option<Value> {
     if own.count != 1 || own.proto != proto { return .None }
     let m = rt.heap[rt.proto(F_REGEXP).ix() + 2] & 4095
     let shape = rt.shape_of(proto)
+    // Callers also use this proof to bypass Get(re, "flags") itself.
+    let index = rt.find_prop(shape, js.sym.FLAGS)
+    if index == NIL { return .None }
+    let prop = rt.prop_at(shape, index)
+    if prop.flags & ACCESSOR == 0 { return .None }
+    let getter = Value { bits: rt.heap[rt.heap[rt.slot_at(proto, shape, prop.slot)].to_u32() + 1] }
+    if rt.class_of(getter) != CLASS_NATIVE || rt.heap[getter.ix() + 2] & 0xFFF_FFFF != m | (5 << 12) { return .None }
     for i in 0..RX_FLAG_KEYS.len() {
         let pos = rt.find_prop(shape, RX_FLAG_KEYS[i])
         if pos == NIL { return .None }
@@ -731,19 +738,23 @@ priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Th
     if !rt.regexp_cache.programs[slot].program.linear { return EMPTY }
     let f_global = rt.regexp_cache.programs[slot].program.flags.global
     let f_sticky = rt.regexp_cache.programs[slot].program.flags.sticky
-    if f_global || f_sticky { return EMPTY }
+    let update = f_global || f_sticky
     if !testing && (rt.regexp_cache.programs[slot].program.flags.indices || !rt.regexp_cache.programs[slot].program.group_names.is_empty()) { return EMPTY }
     // Verify own lastIndex is a non-negative int data property (no getter / coercion).
     let shape = rt.shape_of(o.ix())
     if rt.shapes[shape].count == 0 || rt.heap[o.ix()] & HF_LAZY != 0 { return EMPTY }
     let pr = rt.prop_at(shape, 0)
     if pr.key != js.sym.LAST_INDEX.bits || pr.flags & ACCESSOR != 0 { return EMPTY }
-    let last = rt.val(rt.slot_at(o.ix(), shape, pr.slot))
+    if update && pr.flags & WRITABLE == 0 { return EMPTY }
+    let last_slot = rt.slot_at(o.ix(), shape, pr.slot)
+    let last = rt.val(last_slot)
     if !last.is_int() || last.as_int() < 0 { return EMPTY }
     let c = rt.chars(x)
     if c.len > 65536 { return EMPTY }
     let caps_arr: [i64; 20] = [-1; 20]
-    let matched = rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), 0, false, mut caps_arr)
+    let start: u64 = if update { last.ix().to_u64() } else { 0 }
+    let matched = rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), start, f_sticky, mut caps_arr)
+    if update { rt.set_val(last_slot, Value.uint(if matched { caps_arr[1].to_u64() } else { 0 })) }
     rt.fuel -= 4
     rt.ret = UNDEFINED
     if !matched { return if testing { FALSE } else { NULL } }

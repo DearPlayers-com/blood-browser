@@ -733,6 +733,11 @@ priv fn lazy_stop<T: Unit>(r: Regex, xs: [T], l: Loop, from: u32, to: u32, mut f
     if q < xs.len() && T.at(xs, q) == l.next { q.to_u32() } else { NONE }
 }
 
+@inline
+priv fn latin_run<T: Unit>(r: Regex, class: u32, xs: [T], start: u64, end: u64) -> u64 {
+    T.run(r, class, xs, start, end)
+}
+
 /// Fast zero-allocation matcher for linear non-backtracking ASCII/Latin-1 patterns.
 /// Returns true on match and writes capture start/end offsets into `out[0..(group_count+1)*2]`.
 @overflow(wrap)
@@ -745,6 +750,10 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
         if !sticky {
             if r.seek == .Start {
                 if at != 0 { return false }
+            } else if r.byte_pair != 0 {
+                let packed = r.byte_pair - 1
+                at = std.bytes.find_byte2(input, at, n, (packed >> 8).to_u8(), (packed & 255).to_u8())
+                if at == n { return false }
             } else {
                 at = candidate(r, input, at, false)
                 if at > n { return false }
@@ -762,6 +771,15 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
                 .Match => { out[1] = pos.to_i64(); return true }
                 .Bol => if pos != 0 { ok = false; break }
                 .Eol => if pos != n { ok = false; break }
+                .BolLine => if pos != 0 && !is_line_end(input[pos - 1].to_u32()) { ok = false; break }
+                .EolLine => if pos != n && !is_line_end(input[pos].to_u32()) { ok = false; break }
+                .Word | .NotWord => if at_word_edge(input, pos, false) != (inst.op == .Word) { ok = false; break }
+                .Pair => {
+                    if pos >= n { ok = false; break }
+                    let c = input[pos].to_u32()
+                    if c != inst.a && c != inst.b { ok = false; break }
+                    pos += 1
+                }
                 .Char => {
                     if pos >= n || input[pos].to_u32() != inst.a { ok = false; break }
                     pos += 1
@@ -784,13 +802,7 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
                 .Run => {
                     let l = r.loops[inst.a.to_u64()]
                     let max_end = if l.most == INF || l.most.to_u64() > n - pos { n } else { pos + l.most.to_u64() }
-                    let end = pos
-                    let row = l.class.to_u64() * 4
-                    while end < max_end {
-                        let ch = input[end]
-                        if ((r.bits[row + (ch >> 6).to_u64()] >> (ch & 63).to_u64()) & 1) == 0 { break }
-                        end += 1
-                    }
+                    let end = latin_run(r, l.class, input, pos, max_end)
                     if end - pos < l.least.to_u64() { ok = false; break }
                     pos = end
                 }

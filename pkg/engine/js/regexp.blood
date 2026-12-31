@@ -70,6 +70,7 @@ pub struct Regex {
     seek_len: u32
     /// For `Seek.Class`: the characters no match starts with.
     seek_class: u32
+    byte_pair: u32 = 0
     /// Whether a match can be empty at the end of the input.
     seek_end: bool
     /// A character every match has, or `EOF`.

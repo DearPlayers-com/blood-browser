@@ -134,11 +134,11 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
 /// stack or Scratch buffer: no Alternation/Split, no BackRef, no Lookaround, no case-folding
 /// or Unicode mode, and every greedy class Run is disjoint from what follows (or exact count).
 priv fn is_linear_latin(r: Regex) -> bool {
-    if r.flags.ignore_case || r.flags.multiline || r.flags.unicode || r.flags.unicode_sets || r.group_count > 9 { return false }
+    if r.flags.unicode || r.flags.unicode_sets || r.group_count > 9 { return false }
     if r.code.len() == 0 || r.code.len() > 64 { return false }
     for inst in r.code {
         match inst.op {
-            .Bol | .Eol | .Match => {}
+            .Bol | .BolLine | .Eol | .EolLine | .Word | .NotWord | .Pair | .Match => {}
             .Char => if inst.a >= 256 { return false }
             .Text => {
                 let from = inst.a.to_u64()
@@ -789,6 +789,20 @@ priv fn plan_seek(mut r: Regex) {
     let f: First = first_new(2000)
     first_from(mut f, r, 0)
     r.seek_end = f.end
+    // A sparse Latin-1 first set can use the library's two-byte search.
+    if !f.end && !f.other {
+        let count: u64 = 0
+        for word in f.bits { count += word.popcount() }
+        if count == 2 {
+            let first: u32 = EOF
+            for c in 0u32..256 {
+                if ((f.bits[(c >> 6).to_u64()] >> (c & 63)) & 1) != 0 {
+                    if first == EOF { first = c }
+                    else { r.byte_pair = 1 + (first << 8) + c }
+                }
+            }
+        }
+    }
     let all: bool = f.other
     let count: u64 = 0
     for k in 0..4u64 {
