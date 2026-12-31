@@ -281,3 +281,16 @@ test "regexp results keep fresh captures, writable metadata and group indices" {
         out+' '+log
         """, "xbx a0:0,a2:0")?
 }
+
+test "case pair test preserves statics, custom exec and lastIndex" {
+    verify_script("""
+        let r = /ab/i, s = '';
+        for (let i=0;i<100;i++) r.test('xxAb');
+        s += RegExp.lastMatch + ':' + RegExp.leftContext;
+        r.exec = () => null;
+        s += ':' + r.test('AB');
+        let g = /ab/ig;
+        g.lastIndex = 1;
+        s + ':' + g.exec('abAB').index + ':' + g.lastIndex + ':' + g.test('ab') + ':' + g.lastIndex
+    """, "Ab:xx:false:2:4:false:0")?
+}

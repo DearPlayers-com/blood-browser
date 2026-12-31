@@ -131,13 +131,17 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
 }
 
 /// True when the compiled regex can run linearly over Latin-1 bytes with no backtracking
-/// stack or Scratch buffer: no Alternation/Split, no BackRef, no Lookaround, no case-folding
+/// stack or Scratch buffer: no Alternation/Split, no BackRef, no Lookaround, no runtime case-folding
 /// or Unicode mode, and every greedy class Run is disjoint from what follows (or exact count).
 priv fn is_linear_latin(r: Regex) -> bool {
-    if r.flags.ignore_case || r.flags.multiline || r.flags.unicode || r.flags.unicode_sets || r.group_count > 9 { return false }
+    if r.flags.multiline || r.flags.unicode || r.flags.unicode_sets || r.group_count > 9 { return false }
     if r.code.len() == 0 || r.code.len() > 64 { return false }
     for inst in r.code {
+        // char_node has already expanded both cases into Pair. Admit
+        // fixed literals under /i, not arbitrary case-folded programs.
+        if r.flags.ignore_case && !(inst.op is .Char | .Text | .Pair | .Match) { return false }
         match inst.op {
+            .Pair => if inst.a >= 256 || inst.b >= 256 { return false }
             .Bol | .Eol | .Match => {}
             .Char => if inst.a >= 256 { return false }
             .Text => {

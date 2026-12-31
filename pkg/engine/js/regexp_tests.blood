@@ -183,3 +183,17 @@ test "regexp Unicode buffer assertions ignore multiline and consume no character
     }
     check_match(r"\A\z\Z", "", "AzZ", [0, 3])?
 }
+
+test "linear Latin-1 search accepts compiled case pairs, respects start and sticky" {
+    let r = re("aB-12é", "i")?
+    assert r.linear
+    let caps: [i64; 20] = [-1; 20]
+    let text: [u8; 8] = ['a', 'x', 'A', 'b', '-', '1', '2', 201]
+    assert !r.exec_linear_latin(text, 0, true, mut caps)
+    assert r.exec_linear_latin(text, 0, false, mut caps)
+    assert caps[0] == 2 && caps[1] == 8
+    assert r.exec_linear_latin(text, 2, true, mut caps)
+    assert !r.exec_linear_latin(text, 3, false, mut caps)
+    assert !re("abc", "iu")?.linear
+    assert !re("a|b", "i")?.linear
+}

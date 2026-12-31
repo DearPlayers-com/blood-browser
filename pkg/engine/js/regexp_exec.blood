@@ -762,6 +762,12 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
                 .Match => { out[1] = pos.to_i64(); return true }
                 .Bol => if pos != 0 { ok = false; break }
                 .Eol => if pos != n { ok = false; break }
+                .Pair => {
+                    if pos >= n { ok = false; break }
+                    let ch = input[pos].to_u32()
+                    if ch != inst.a && ch != inst.b { ok = false; break }
+                    pos += 1
+                }
                 .Char => {
                     if pos >= n || input[pos].to_u32() != inst.a { ok = false; break }
                     pos += 1
