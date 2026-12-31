@@ -95,7 +95,7 @@ priv fn opt_inline(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u
             if op == GET {
                 local[a] = opt_property(mut g,b,s,rt.sites[f.first_site+child.c],local[child.b],NIL,rt.epoch)
             } else if op == SCOPED {
-                let v = opt_emit(mut g,b,OptNode { op:.Scope, x:local[1], imm:child.b, bits:child.c.to_u64() })
+                let v = opt_emit(mut g,b,OptNode { op:.Scope, state:s, x:local[1], imm:child.b, bits:child.c.to_u64() })
                 local[a] = opt_emit(mut g,b,OptNode { op:.Present, x:v, state:s, present:true })
             } else {
                 let mode = opt_observe(feedback,number,pc).mode

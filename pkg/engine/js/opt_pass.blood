@@ -153,7 +153,7 @@ priv fn opt_prior(g: OptGraph, joins: [u32], link: [u32], b: u32, at: u64, n: Op
     let j = at
     let kill = 0u32
     let mask = if n.op is .Slot | .Holder | .Element | .Input { 3u32 }
-        else if n.op is .Shape | .Epoch | .Dense | .Length | .Capacity | .Scope { 1u32 } else { 0u32 }
+        else if n.op is .Shape | .Epoch | .Dense | .Length | .Capacity | .Elements | .Scope { 1u32 } else { 0u32 }
     for _ in 0..128 {
         if j == 0 {
             if block == 0 { break }
@@ -204,7 +204,7 @@ priv fn opt_simplify(mut g: OptGraph) {
             }
             g.nodes[id] = n
             if link[id] != NIL || !(n.op is .Int | .Number | .Shape | .Callee | .Dense | .Present |
-                .Epoch | .Bounds | .Slot | .Holder | .Length | .Capacity | .Element | .Scope | .Input | .Constant) { continue }
+                .Epoch | .Bounds | .Slot | .Holder | .Length | .Capacity | .Elements | .Element | .Scope | .Input | .Constant) { continue }
             link[id] = opt_prior(g,joins,link,b,j,n)
         }
     }
@@ -274,7 +274,7 @@ priv fn opt_hoist(mut g: OptGraph) {
                 let id = g.blocks[b].code[j]
                 let n = g.nodes[id]
                 let movable = !n.dead && ((n.op is .Constant | .Int | .Number | .Shape | .Dense |
-                    .Length | .Capacity | .Present | .Bounds | .Callee | .Scope | .Unbox) ||
+                    .Length | .Capacity | .Elements | .Present | .Bounds | .Callee | .Scope | .Unbox) ||
                     (kills == 0 && n.op is .Slot | .Element))
                 // Inline snapshots and calls stay together.
                 if n.state != NIL && g.states[n.state].parent != NIL { movable = false }

@@ -1,0 +1,265 @@
+namespace js
+
+/// Inputs in RAX, RSI. I32 is zero extended; floating values use the low
+/// 64 bits of the SSE lane. No call, allocation or GC in this code.
+priv fn opt_alu(mut m:jsjit.X64,n:OptNode,fp:bool,miss:u32) {
+    let k = n.imm
+    if fp {
+        m.lane(false,0,0)
+        m.lane(false,6,1)
+        if k >= 12 {
+            m.emit([0x66,0x0f,0x2e,0xc1])
+            let unordered = m.label()
+            let done = m.label()
+            m.jump(10,unordered)
+            m.cc_bool(relation(k,true),FALSE.bits)
+            m.jump(16,done)
+            m.bind(unordered)
+            m.imm(0,if k == 13 || k == 15 { TRUE.bits } else { FALSE.bits })
+            m.bind(done)
+        } else {
+            m.scalar(match k { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e })
+            m.lane(true,0,0)
+            m.emit([0x66,0x0f,0x2e,0xc0])
+            let ok = m.label()
+            m.jump(11,ok)
+            m.imm(0,NAN.bits)
+            m.bind(ok)
+        }
+        return
+    }
+    match k {
+        0 | 1 => {
+            if k == 0 { m.emit([0x01,0xf0]) } else { m.emit([0x29,0xf0]) }
+            if n.op is .Checked { m.jump(0,miss) }
+        }
+        2 => {
+            m.emit([0x41,0x89,0xc2,0x0f,0xaf,0xc6])
+            if n.op is .Checked {
+                m.jump(0,miss)
+                m.emit([0x85,0xc0])
+                let done = m.label()
+                m.jump(5,done)
+                m.emit([0x41,0x09,0xf2])
+                m.jump(8,miss)
+                m.bind(done)
+            }
+        }
+        4 => {
+            m.emit([0x85,0xf6])
+            m.jump(4,miss)
+            m.emit([0x83,0xfe,0xff])
+            m.jump(4,miss)
+            m.emit([0x41,0x89,0xc2,0x49,0x89,0xd3,0x99,0xf7,0xfe,0x89,0xd0,0x4c,0x89,0xda,0x85,0xc0])
+            let done = m.label()
+            m.jump(5,done)
+            m.emit([0x45,0x85,0xd2])
+            m.jump(8,miss)
+            m.bind(done)
+        }
+        6 | 7 | 8 => {
+            m.emit([0x49,0x89,0xcb,0x89,0xf1])
+            if k == 6 { m.emit([0xd3,0xe0]) }
+            else if k == 7 { m.emit([0xd3,0xf8]) }
+            else { m.emit([0xd3,0xe8]) }
+            m.emit([0x4c,0x89,0xd9])
+            if k == 8 { m.emit([0x85,0xc0]); m.jump(8,miss) }
+        }
+        9 => m.emit([0x21,0xf0])
+        10 => m.emit([0x09,0xf0])
+        11 => m.emit([0x31,0xf0])
+        _ => { m.emit([0x39,0xf0]); m.cc_bool(relation(k,false),FALSE.bits) }
+    }
+}
+
+priv fn opt_tag(mut m:jsjit.X64) {
+    m.imm(6,INT_BITS)
+    m.emit([0x48,0x09,0xf0])
+}
+
+priv fn opt_box_double(mut m:jsjit.X64) {
+    // Comparing bits after the roundtrip preserves -0 and canonical NaN.
+    m.lane(false,0,0)
+    m.emit([0xf2,0x0f,0x2c,0xf0,0xf2,0x0f,0x2a,0xc6])
+    m.lane(true,10,0)
+    m.emit([0x49,0x39,0xc2])
+    let done = m.label()
+    m.jump(5,done)
+    m.emit([0x89,0xf0])
+    opt_tag(mut m)
+    m.bind(done)
+}
+
+priv fn opt_object(mut m:jsjit.X64,miss:u32) {
+    check_tag(mut m,false,TAG_OBJECT)
+    m.jump(5,miss)
+    m.emit([0x89,0xc0])
+    bounded(mut m,miss)
+}
+
+/// Check the entire dense range once. R10 = list, RSI = length. Both
+/// are zero extended before addition; no wrap even for a sparse array.
+priv fn opt_dense(mut m:jsjit.X64,miss:u32) {
+    opt_object(mut m,miss)
+    m.emit([0x80,0x7c,0xc2,4,0])
+    let at = m.bytes.len()-1
+    m.bytes[at] = CLASS_ARRAY
+    m.jump(5,miss)
+    m.emit([0x4c,0x8d,0x50,2,0x49,0x39,0xca])
+    m.jump(3,miss)
+    m.emit([0x48,0x8b,0x74,0xc2,16])
+    check_tag(mut m,true,TAG_INT)
+    m.jump(5,miss)
+    m.emit([0x85,0xf6])
+    m.jump(8,miss)
+    m.emit([0x89,0xf6,0x44,0x8b,0x54,0xc2,8,0x49,0x39,0xca])
+    m.jump(3,miss)
+    m.emit([0x42,0x3b,0x34,0xd2])
+    m.jump(7,miss)
+    m.emit([0x49,0x01,0xf2,0x49,0x39,0xca])
+    m.jump(3,miss)
+}
+
+priv fn opt_load_slot(mut m:jsjit.X64,off:u32) {
+    m.emit([0x48,0x8b,0x84,0xc2])
+    m.word(off*8)
+}
+
+priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> bool {
+    let n = g.nodes[id]
+    if n.op is .Input | .Phi | .Constant { return true }
+    if n.x != NIL { opt_read(mut m,g,a,n.x,0) }
+    if n.y != NIL && !(n.op is .Int | .Number) { opt_read(mut m,g,a,n.y,6) }
+    match n.op {
+        .Box => {
+            if g.nodes[n.x].rep is .I32 { opt_tag(mut m) }
+            else if g.nodes[n.x].rep is .F64 { opt_box_double(mut m) }
+        }
+        .Unbox => {
+            if n.rep is .I32 { m.emit([0x89,0xc0]) }
+            else { m.emit([0xf2,0x0f,0x2a,0xc0]); m.lane(true,0,0) }
+        }
+        .Int => { check_tag(mut m,false,TAG_INT); m.jump(5,miss); m.emit([0x89,0xc0]) }
+        .IntPair => {
+            // Different tags or a non-int left tag take the same exit.
+            m.emit([0x48,0x31,0xc6,0x48,0xc1,0xee,48,0x49,0x89,0xc2,0x49,0xc1,0xea,48,0x41,0x81,0xf2])
+            m.word(TAG_INT.to_u32())
+            m.emit([0x44,0x09,0xd6])
+            m.jump(5,miss)
+            m.emit([0x89,0xc0])
+        }
+        .Number => {
+            let done = m.label()
+            check_tag(mut m,false,TAG_INT)
+            m.jump(2,done)
+            m.jump(5,miss)
+            m.emit([0xf2,0x0f,0x2a,0xc0])
+            m.lane(true,0,0)
+            m.bind(done)
+        }
+        .Checked | .Arithmetic | .Compare => opt_alu(mut m,n,g.nodes[n.x].rep is .F64,miss)
+        .Shape => {
+            opt_object(mut m,miss)
+            m.emit([0x81,0x3c,0xc2])
+            m.word(n.shape)
+            m.jump(5,miss)
+        }
+        .Poly => {
+            let site = g.poly[n.imm]
+            opt_object(mut m,miss)
+            let done = m.label()
+            for i in 0u32..4 {
+                let off = site.slots[i]
+                if site.shapes[i] == 0 || off == 0 || off >= OVERFLOW_OFFSET || site.watched & (1u8 << i.to_u8()) != 0 { continue }
+                let more = m.label()
+                m.emit([0x81,0x3c,0xc2])
+                m.word(site.shapes[i])
+                m.jump(5,more)
+                heap_add(mut m,off,miss)
+                m.emit([0x48,0x8b,0x04,0xc2])
+                m.jump(16,done)
+                m.bind(more)
+            }
+            m.jump(16,miss)
+            m.bind(done)
+        }
+        .Epoch => {
+            m.control(true,0,14)
+            m.bytes.push(0x3d)
+            m.word(n.imm)
+            m.jump(5,miss)
+        }
+        .Present => {
+            m.imm(6,EMPTY.bits)
+            m.emit([0x48,0x39,0xf0])
+            m.jump(4,miss)
+        }
+        .Dense => {
+            opt_dense(mut m,miss)
+            if n.imm == SETINDEX {
+                m.emit([0xf6,0x44,0xc2,5,8])
+                m.jump(5,miss)
+            }
+        }
+        .Length => opt_load_slot(mut m,2)
+        .Capacity => m.emit([0x8b,0x44,0xc2,16])
+        .Bounds => { m.emit([0x39,0xf0]); m.jump(3,miss) }
+        .Elements => m.emit([0x8b,0x44,0xc2,8])
+        .Element => m.emit([0x48,0x01,0xf0,0x48,0x8b,0x44,0xc2,8])
+        .WriteElement => {
+            m.emit([0x48,0x01,0xf0])
+            opt_read(mut m,g,a,n.z,6)
+            m.emit([0x48,0x89,0x74,0xc2,8])
+        }
+        .Slot => opt_load_slot(mut m,n.imm)
+        .WriteSlot => { m.emit([0x48,0x89,0xb4,0xc2]); m.word(n.imm*8) }
+        .Scope => {
+            if n.bits >= ENV_INLINE || n.imm > 16 { return false }
+            m.emit([0x89,0xc0])
+            for _ in 0u32..n.imm {
+                heap_add(mut m,2,miss)
+                m.emit([0x8b,0x04,0xc2])
+            }
+            heap_add(mut m,ENV_FIRST+n.bits.to_u32(),miss)
+            m.emit([0x48,0x8b,0x04,0xc2])
+        }
+        .Holder => {
+            m.imm(0,n.imm.to_u64())
+            bounded(mut m,miss)
+            m.emit([0x48,0x8b,0x04,0xc2])
+        }
+        .Environment => opt_load_slot(mut m,3)
+        .Callee => {
+            m.imm(6,n.callee)
+            m.emit([0x48,0x39,0xf0])
+            m.jump(5,miss)
+            opt_object(mut m,miss)
+            m.emit([0x80,0x7c,0xc2,4,0])
+            let at = m.bytes.len()-1
+            m.bytes[at] = CLASS_FUNCTION
+            m.jump(5,miss)
+            m.emit([0x81,0x7c,0xc2,16])
+            m.word(n.imm)
+            m.jump(5,miss)
+        }
+        .Room => {
+            m.control(true,0,3)
+            m.control(true,6,48)
+            m.emit([0x48,0x01,0xf0,0x48,0x3d])
+            m.word(16000)
+            m.jump(3,miss)
+            m.control(true,0,4)
+            m.emit([0x48,0x05])
+            m.word(n.imm)
+            m.emit([0x49,0x3b,0x81])
+            m.word(49*8)
+            m.jump(7,miss)
+            m.emit([0x41,0x83,0xf8,1])
+            m.jump(6,miss)
+        }
+        .Enter => m.emit([0x41,0xff,0xc8])
+        _ => { return false }
+    }
+    if !(n.rep is .Effect) { opt_write(mut m,a.loc[id]) }
+    true
+}

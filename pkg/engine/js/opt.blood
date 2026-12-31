@@ -8,7 +8,7 @@ pub enum OptRep { Tagged, I32, F64, Bool, Ref, Effect }
 pub enum OptOp {
     Input, Phi, Constant, Argument, Environment, Box, Unbox,
     Int, IntPair, Number, Shape, Poly, Callee, Dense, Bounds, Present, Epoch, Room,
-    Checked, Arithmetic, Compare, Length, Capacity, Element, WriteElement,
+    Checked, Arithmetic, Compare, Length, Capacity, Elements, Element, WriteElement,
     Slot, WriteSlot, Holder, Scope, Call, Generic, Branch, Return, Enter
 }
 

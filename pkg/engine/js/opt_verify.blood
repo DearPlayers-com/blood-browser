@@ -24,6 +24,7 @@ priv fn opt_types(g: OptGraph, n: OptNode) -> bool {
         .Arithmetic => a == b && r == a && ((a is .I32 && (n.imm <= 2 || n.imm >= 6 && n.imm <= 11 && n.imm != 8)) ||
             (a is .F64 && n.imm <= 3))
         .Compare => a == b && (a is .I32 | .F64) && r is .Bool && n.imm >= 12 && n.imm <= 19
+        .Elements => a is .Ref && r is .Ref
         .Capacity => a is .Ref && r is .I32
         .Environment | .Length | .Slot | .Holder => a is .Ref && r is .Tagged
         .Scope => a is .Tagged && r is .Tagged
@@ -93,7 +94,8 @@ pub fn opt_verify(g: OptGraph) -> bool {
             if n.op is .Phi && (b == 0 || g.blocks[b].pred.len() < 2) { return false }
             if n.op is .Environment && !(g.nodes[n.x].op is .Callee) { return false }
             if (n.op is .Slot | .WriteSlot | .Holder) && !(g.nodes[n.x].op is .Shape) { return false }
-            if (n.op is .Capacity | .Length | .Element | .WriteElement) && !(g.nodes[n.x].op is .Dense) { return false }
+            if (n.op is .Element | .WriteElement) && !(g.nodes[n.x].op is .Elements) { return false }
+            if (n.op is .Capacity | .Length | .Elements) && !(g.nodes[n.x].op is .Dense) { return false }
             let s = n.state
             while s != NIL {
                 if s >= g.states.len() || g.states[s].pc == NIL || g.states[s].func == NIL { return false }

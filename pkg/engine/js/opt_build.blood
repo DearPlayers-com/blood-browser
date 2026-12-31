@@ -93,7 +93,7 @@ priv fn opt_property(mut g: OptGraph, b: u32, state: u32, site: Site, recv: u32,
     if read && site.slot == DATA_SLOT && site.holder != 0 && site.epoch == epoch && site.inherited != OF_STRING {
         let obj = opt_emit(mut g,b,OptNode { op:.Shape, rep:.Ref, x:recv, shape:site.inherited, state })
         let _ = opt_emit(mut g,b,OptNode { op:.Epoch, rep:.Effect, imm:epoch, state })
-        return opt_emit(mut g,b,OptNode { op:.Holder, x:obj, imm:site.holder })
+        return opt_emit(mut g,b,OptNode { op:.Holder, state, x:obj, imm:site.holder })
     }
     NIL
 }
@@ -122,7 +122,7 @@ priv fn opt_lower(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u3
     if obs.mode != 2 {
         if opt_arithmetic(mut g,b,rt,d,state,mut r,obs.mode) { return }
         if op == SCOPED {
-            let v = opt_emit(mut g,b,OptNode { op:.Scope, x:r[1], imm:d.b, bits:d.c.to_u64() })
+            let v = opt_emit(mut g,b,OptNode { op:.Scope, state, x:r[1], imm:d.b, bits:d.c.to_u64() })
             r[a] = opt_emit(mut g,b,OptNode { op:.Present, x:v, state, present:true })
             return
         }
@@ -136,10 +136,11 @@ priv fn opt_lower(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u3
             let key = opt_emit(mut g,b,OptNode { op:.Int, rep:.I32, x:r[d.c], state })
             let cap = opt_emit(mut g,b,OptNode { op:.Capacity, rep:.I32, x:obj, lo:0 })
             let idx = opt_emit(mut g,b,OptNode { op:.Bounds, rep:.I32, x:key, y:cap, state, lo:0 })
-            let at = opt_emit(mut g,b,OptNode { op:.Element, x:obj, y:idx })
+            let list = opt_emit(mut g,b,OptNode { op:.Elements, rep:.Ref, x:obj })
+            let at = opt_emit(mut g,b,OptNode { op:.Element, x:list, y:idx })
             let v = opt_emit(mut g,b,OptNode { op:.Present, x:at, state, present:true })
             if op == INDEX { r[a] = v }
-            else { let _ = opt_emit(mut g,b,OptNode { op:.WriteElement, rep:.Effect, x:obj, y:idx, z:r[a] }) }
+            else { let _ = opt_emit(mut g,b,OptNode { op:.WriteElement, rep:.Effect, x:list, y:idx, z:r[a] }) }
             return
         }
         if call && opt_inline(mut g,b,rt,d,state,mut r,obs,feedback) { return }

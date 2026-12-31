@@ -169,8 +169,9 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                     miss = val.is_empty()
                 }
                 .Length => { val = rt.val(x.ix()+2) }
-                .Element => { val = rt.list_get(rt.elems(x.ix()),y.ix()) }
-                .WriteElement => { let list = rt.elems(x.ix()); rt.list_set(list,y.ix(),values[n.z]) }
+                .Elements => { val = Value.raw(rt.elems(x.ix()).to_u64()) }
+                .Element => { val = rt.list_get(x.ix(),y.ix()) }
+                .WriteElement => { rt.list_set(x.ix(),y.ix(),values[n.z]) }
                 .Scope => { val = rt.val(env_slot(rt,scope_out(rt,x,n.imm),n.bits.to_u32())) }
                 .Slot => { val = rt.val(x.ix()+n.imm) }
                 .Holder => { val = rt.val(n.imm) }

@@ -1,0 +1,269 @@
+namespace js
+
+/// Optimized entries use the baseline SysV launcher. They never call out
+/// with SSA values live. A chain to a baseline PC restores RSP first.
+pub struct OptNative {
+    pub asm64: jsjit.X64 = jsjit.X64.new()
+    pub ops: u32 = 0
+    pub spills: u32 = 0
+    pub guards: u32 = 0
+    pub loops: u32 = 0
+}
+
+@derive(Copy)
+priv struct OptExit {
+    label: u32
+    id: u32
+    reason: u32
+    chain: u64 = 0
+}
+
+priv fn opt_read(mut m: jsjit.X64, g: OptGraph, a: OptAlloc, id: u32, reg: u32) {
+    let n = g.nodes[id]
+    let loc = a.loc[id]
+    if n.op is .Constant {
+        let bits = if n.rep is .I32 { n.bits.to_u32().to_u64() } else { n.bits }
+        m.imm(reg.to_u8(),bits)
+    } else if n.op is .Input { m.slot(true,reg.to_u8(),n.imm) }
+    else if loc < 16 { m.gp(reg,loc) }
+    else if loc < 32 { m.lane(true,reg,loc-16) }
+    else { m.spill(true,reg,loc-32) }
+}
+
+priv fn opt_write(mut m: jsjit.X64, loc: u32) {
+    if loc < 16 { m.gp(loc,0) }
+    else if loc < 32 { m.lane(false,0,loc-16) }
+    else { m.spill(false,0,loc-32) }
+}
+
+/// Resolve parallel phis through a disjoint scratch range. Identical
+/// assignments vanish. Independent transfers need no temporary.
+priv fn opt_edge_code(mut m: jsjit.X64, g: OptGraph, a: OptAlloc, from: u32, to: u32, fall: u32) {
+    let pending: Vec<u32> = []
+    for id in g.blocks[to].code {
+        let n = g.nodes[id]
+        if n.dead || !(n.op is .Phi) { continue }
+        let src = g.blocks[from].out[n.imm]
+        if a.loc[src] != a.loc[id] { pending.push(id) }
+    }
+    let scratch: Vec<u32> = []
+    for id in pending {
+        let src = g.blocks[from].out[g.nodes[id].imm]
+        let hazard = false
+        for other in pending {
+            if a.loc[g.blocks[from].out[g.nodes[other].imm]] == a.loc[id] { hazard = true; break }
+        }
+        opt_read(mut m,g,a,src,0)
+        if hazard {
+            m.spill(false,0,a.spill+scratch.len().to_u32())
+            scratch.push(id)
+        } else { opt_write(mut m,a.loc[id]) }
+    }
+    for i in 0..scratch.len() {
+        m.spill(true,0,a.spill+i.to_u32())
+        opt_write(mut m,a.loc[scratch[i]])
+    }
+    if to != fall { m.jump(16,to) }
+}
+
+priv fn opt_exit(mut m:jsjit.X64, mut exits:Vec<OptExit>, id:u32, reason:u32, chain:u64 = 0) -> u32 {
+    let label = m.label()
+    exits.push(OptExit { label,id,reason,chain })
+    label
+}
+
+priv fn opt_word(mut m:jsjit.X64, field:u32, v:u32) {
+    m.imm(0,v.to_u64())
+    m.control(false,0,field)
+}
+
+/// Exit maps are tagged. Protect overlapping original input moves; all
+/// allocated temporaries are independent of RDI. An inlined child travels
+/// through the control slice until the driver can grow the frame vector.
+priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
+    m.bind(e.label)
+    let n = g.nodes[e.id]
+    let s = n.state
+    let origin = g.states[s].pc
+    if e.reason == 2 || e.reason == 3 {
+        if n.x != NIL {
+            opt_read(mut m,g,a,n.x,0)
+            m.control(false,0,if n.reversed { 40 } else { 39 })
+        }
+        if n.y != NIL {
+            opt_read(mut m,g,a,n.y,0)
+            m.control(false,0,if n.reversed { 39 } else { 40 })
+        }
+        opt_word(mut m,59,g.blocks[n.block].pc)
+        opt_word(mut m,36,g.blocks[0].pc)
+        opt_word(mut m,37,g.states[s].func)
+        opt_word(mut m,38,n.origin)
+        opt_word(mut m,41,if n.op is .Checked { 2 } else if n.op is .Int | .IntPair { 1 } else { 3 })
+    }
+    if g.states[s].parent != NIL {
+        let parent = g.states[s].parent
+        for i in 0..g.states[s].regs.len() {
+            opt_read(mut m,g,a,g.states[s].regs[i],0)
+            m.control(false,0,64+i.to_u32())
+        }
+        opt_word(mut m,42,g.states[s].regs.len().to_u32())
+        opt_word(mut m,43,g.states[parent].args)
+        opt_word(mut m,44,g.states[parent].argc)
+        opt_word(mut m,45,g.states[parent].dst)
+        opt_word(mut m,46,origin)
+        s = parent
+    }
+    for i in 0u32..g.regs {
+        let src = g.nodes[g.states[s].regs[i]]
+        if src.op is .Input && src.imm != i {
+            m.slot(true,0,src.imm)
+            m.spill(false,0,a.spill+i)
+        }
+    }
+    for i in 0u32..g.regs {
+        let id = g.states[s].regs[i]
+        let src = g.nodes[id]
+        if src.op is .Input {
+            if src.imm == i { continue }
+            m.spill(true,0,a.spill+i)
+        } else { opt_read(mut m,g,a,id,0) }
+        m.slot(false,0,i)
+    }
+    m.preserve(a.saved,true,size)
+    if e.chain != 0 { m.imm(0,e.chain); m.emit([0xff,0xe0]); return }
+    m.imm(0,(g.states[s].pc.to_u64()<<32) | (e.reason.to_u64()<<24))
+    m.emit([0x4c,0x09,0xc0,0xc3])
+}
+
+priv fn opt_poll(mut m:jsjit.X64, mut exits:Vec<OptExit>, id:u32) {
+    let poll = opt_exit(mut m,mut exits,id,4)
+    m.emit([0x41,0x83,0xf8,1])
+    m.jump(6,poll)
+    m.emit([0x41,0xff,0xc8])
+}
+
+/// Test tagged predicates. Unsupported truthiness exits before any fuel
+/// debit, preserving user conversions in the lower tier.
+priv fn opt_branch(mut m:jsjit.X64, mut exits:Vec<OptExit>,g:OptGraph,a:OptAlloc,id:u32,
+        b:u32,fall:u32,back:bool) {
+    let n = g.nodes[id]
+    let taken = g.blocks[b].taken
+    let next = g.blocks[b].next
+    let counted = n.imm == LOOP_LT || n.imm == LOOP_GT
+    if counted { opt_poll(mut m,mut exits,id) }
+    if n.imm == JMP {
+        if back { opt_poll(mut m,mut exits,id) }
+        opt_edge_code(mut m,g,a,b,taken,fall)
+        return
+    }
+    opt_read(mut m,g,a,n.x,0)
+    let normal = m.label()
+    if n.imm == JNULL || n.imm == JEMPTY || n.imm == JDEF {
+        if n.imm == JNULL { m.emit([0x48,0x83,0xc8,1]) }
+        m.imm(6,if n.imm == JEMPTY { EMPTY.bits } else if n.imm == JDEF { UNDEFINED.bits } else { NULL.bits })
+        m.emit([0x48,0x39,0xf0])
+        m.jump(if n.imm == JDEF { 4 } else { 5 },normal)
+    } else {
+        let yes = m.label()
+        m.imm(6,if n.imm == JF { FALSE.bits } else { TRUE.bits })
+        m.emit([0x48,0x39,0xf0])
+        if g.nodes[n.x].rep is .Bool { m.jump(5,normal) }
+        else {
+            m.jump(4,yes)
+            m.emit([0x48,0x83,0xf6,1,0x48,0x39,0xf0])
+            m.jump(4,normal)
+            let miss = opt_exit(mut m,mut exits,id,2)
+            check_tag(mut m,false,TAG_INT)
+            m.jump(5,miss)
+            m.emit([0x85,0xc0])
+            m.jump(if n.imm == JF { 5 } else { 4 },normal)
+        }
+        m.bind(yes)
+    }
+    if back && !counted { opt_poll(mut m,mut exits,id) }
+    opt_edge_code(mut m,g,a,b,taken,NIL)
+    m.bind(normal)
+    opt_edge_code(mut m,g,a,b,next,fall)
+}
+
+/// Only reachable straight-through regions are emitted. A generic operation
+/// restores its pre-state and transfers to the original baseline mapping.
+/// No code may fall through its materialization barrier.
+pub fn opt_compile(g:OptGraph, targets:[u64],count:bool = false) -> OptNative {
+    if g.regs > 96 || g.nodes.len() > 8192 || !opt_verify(g) { return OptNative {} }
+    let a = opt_allocate(g)
+    let size = (a.spill+g.regs)*8
+    if size > 3072 { return OptNative {} }
+    let live = Vec.filled(g.blocks.len(),false)
+    let work:Vec<u32> = [0]
+    while !work.is_empty() {
+        let b = work.pop() ?? NIL
+        if live[b] { continue }
+        live[b] = true
+        let cut = false
+        for id in g.blocks[b].code { if opt_barrier(g.nodes[id].op) { cut = true } }
+        if !cut {
+            for next in [g.blocks[b].next,g.blocks[b].taken] { if next != NIL { work.push(next) } }
+        }
+    }
+    let order:Vec<u32> = []
+    for b in g.order { if live[b] { order.push(b) } }
+    let m = jsjit.X64.new()
+    for _ in 0..g.blocks.len() { let _ = m.label() }
+    let exits: Vec<OptExit> = []
+    let ops = 0u32
+    let guards = 0u32
+    let loops = 0u32
+    m.preserve(a.saved,false,size)
+    // Optimized region entries, independently of baseline attempts.
+    m.emit([0x49,0xff,0x81])
+    m.word(47*8)
+    for i in 0..order.len() {
+        let b = order[i]
+        m.bind(b)
+        let fall = if i+1 < order.len() { order[i+1] } else { NIL }
+        let done = false
+        if b != 0 && !g.blocks[b].bridge {
+            ops += 1
+            if count { m.emit([0x49,0xff,0x81]); m.word((128+g.blocks[b].pc)*8) }
+        }
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead { continue }
+            if opt_barrier(n.op) || n.op is .Return {
+                let pc = g.blocks[b].pc
+                let chain = if pc < targets.len() { targets[pc] } else { 0 }
+                let target = opt_exit(mut m,mut exits,id,if n.op is .Return { 0 } else { 1 },chain)
+                m.jump(16,target)
+                done = true
+                break
+            }
+            if n.op is .Branch {
+                let t = g.blocks[b].taken
+                if t == NIL { return OptNative {} }
+                let back = g.blocks[t].pc <= g.blocks[b].pc && n.imm != LOOP_LT && n.imm != LOOP_GT
+                if g.blocks[t].rank <= g.blocks[b].rank { loops += 1 }
+                opt_branch(mut m,mut exits,g,a,id,b,fall,back)
+                done = true
+                break
+            }
+            let miss = NIL
+            if opt_guard(n.op) || n.op is .Scope | .Holder {
+                if n.state == NIL { return OptNative {} }
+                miss = opt_exit(mut m,mut exits,id,if n.op is .Room { 4 } else { 2 })
+                if opt_guard(n.op) { guards += 1 }
+            }
+            if !opt_select(mut m,g,a,id,miss) { return OptNative {} }
+        }
+        if !done {
+            if g.blocks[b].next == NIL { return OptNative {} }
+            opt_edge_code(mut m,g,a,b,g.blocks[b].next,fall)
+        }
+    }
+    for e in exits {
+        if m.bytes.len() > 262144 { return OptNative {} }
+        opt_stub(mut m,g,a,e,size)
+    }
+    if !m.resolve() { return OptNative {} }
+    OptNative { asm64:move m,ops,guards,loops,spills:a.spill }
+}
