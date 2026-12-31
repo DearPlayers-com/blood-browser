@@ -1,6 +1,7 @@
 namespace web
 
 test "an immediate reload at the same address replaces the document" {
+    provide { jsjit.RunGenerated.Off } {
     for call in ["location.reload()", "history.go(0)", "location.href = location.href"] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
         defer p.close()
@@ -10,9 +11,11 @@ test "an immediate reload at the same address replaces the document" {
         assert p.hops == 1 && p.host.doc.url == "about:blank"
         assert !p.html().contains("before")
     }
+    }
 }
 
 test "same-address reloads obey the navigation limit, unlike fragment changes" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let _ = p.set_content("<title>before</title>", "https://example.test/a")
@@ -23,9 +26,11 @@ test "same-address reloads obey the navigation limit, unlike fragment changes" {
     p.execute("location.reload()")?
     assert p.host.notes.contains("navigation limit reached")
     assert p.html().contains("before") && p.host.view.refresh.is_none()
+    }
 }
 
 test "the limit is for a frame that keeps leaving by itself, not for the forms sent to it" {
+    provide { jsjit.RunGenerated.Off } {
     for call in ["document.forms[0].submit()", "f.go()"] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
         defer p.close()
@@ -40,11 +45,12 @@ test "the limit is for a frame that keeps leaving by itself, not for the forms s
         assert p.host.notes.contains("navigation limit reached") == limited
         assert (p.host.view.frames.get(owner.ix)? == id) == limited
     }
+    }
 }
 
 /// An offline handle has no I/O thread. Supply the actual pending navigation
 /// with the same document events the network thread would send.
-priv fn answer_reload(mut p: Page, html: str) {
+priv fn answer_reload(mut p: Page, html: str) needs { jsjit.RunGenerated } {
     let _ = pending_navigation(mut p)
     assert p.host.view.phase is .Requested
     let id = net.ReqId { raw: p.host.io.next_id }
@@ -55,6 +61,7 @@ priv fn answer_reload(mut p: Page, html: str) {
 }
 
 test "a page that is loaded again goes back to where it was scrolled before it hears load" {
+    provide { jsjit.RunGenerated.Off } {
     // What the page does, and where Chrome has it afterwards.
     for v in [("location.reload()","1500"),("history.go(0)","1500"),("location.href = location.href","0"),
               ("history.scrollRestoration = 'manual'; location.reload()","0")] {
@@ -69,9 +76,11 @@ test "a page that is loaded again goes back to where it was scrolled before it h
         p.wait(.Function("!window.old && document.readyState === 'complete' && document.title !== ''"), 2000)?
         assert p.evaluate("scrollY + ' ' + document.title")? == "\"${v.1} ${v.1}\""
     }
+    }
 }
 
 test "a reload follows the restored snap area through a later layout" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let html = "<!doctype html><style>html{scroll-snap-type:y mandatory}body{margin:0}div{height:600px;scroll-snap-align:start}</style><div id=a></div><div></div><div></div><div></div>"
@@ -83,9 +92,11 @@ test "a reload follows the restored snap area through a later layout" {
     p.wait(.Load, 2000)?
     assert p.evaluate("scrollY")? == "1200"
     assert p.evaluate("a.style.height='1000px'; scrollY")? == "1600"
+    }
 }
 
 test "a reload waits for late content unless the page takes over scrolling" {
+    provide { jsjit.RunGenerated.Off } {
     for (action, want) in [("", "1500"), ("scrollTo(0,0)", "0"), ("scrollTo({top:0,behavior:'smooth'})", "0"),
             ("document.body.style.height=(innerHeight+100)+'px'; scrollTo(0,50)", "50"), ("history.scrollRestoration='manual';history.scrollRestoration='auto'", "0")] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
@@ -100,5 +111,6 @@ test "a reload waits for late content unless the page takes over scrolling" {
         let _ = p.evaluate("$action; 1")?
         assert p.evaluate("document.body.style.height='4000px'; document.scrollingElement.scrollTop")? == want
         assert p.evaluate("scrollY")? == want
+    }
     }
 }

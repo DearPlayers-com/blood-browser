@@ -1,0 +1,4 @@
+namespace js
+
+/// Reserved for the compiler tier. No generated entries exist yet.
+priv fn try_generated() -> Option<u64> needs { jsjit.RunGenerated } { .None }

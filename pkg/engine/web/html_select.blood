@@ -242,7 +242,7 @@ pub fn HTMLSelectElement_remove_2(mut d: dom.Document, this: base.NodeId, index:
     if n.is_some() { d.remove(n); html_flag(mut d, this, dom.F_CHECKED_DIRTY, false); sync_choice(mut d, this, true) }
 }
 
-pub fn HTMLSelectElement_add(mut rt: js.Runtime, this: base.NodeId, element: js.Value, before: js.Value) fails { js.Throw } {
+pub fn HTMLSelectElement_add(mut rt: js.Runtime, this: base.NodeId, element: js.Value, before: js.Value) needs { jsjit.RunGenerated } fails { js.Throw } {
     let r = unwrap(rt, element)
     if r.cls != CLS_HTML_OPTION_ELEMENT && r.cls != CLS_HTML_OPT_GROUP_ELEMENT { fail rt.type_error("The provided value is not of type '(HTMLOptGroupElement or HTMLOptionElement)'.") }
     let n = r.as_node()
@@ -263,7 +263,7 @@ pub fn HTMLSelectElement_add(mut rt: js.Runtime, this: base.NodeId, element: js.
     sync_choice(mut rt.host.doc, this, true)
     rt.host.inserted(n)
 }
-pub fn HTMLSelectElement_indexed_set(mut rt: js.Runtime, this: base.NodeId, i: u32, option: base.NodeId) fails { js.Throw } {
+pub fn HTMLSelectElement_indexed_set(mut rt: js.Runtime, this: base.NodeId, i: u32, option: base.NodeId) needs { jsjit.RunGenerated } fails { js.Throw } {
     if i >= 100000 { return }
     if option.is_none() { HTMLSelectElement_remove_2(mut rt.host.doc, this, i.to_i32()); return }
     let old = HTMLSelectElement_item(rt.host.doc, this, i)
@@ -287,7 +287,7 @@ pub fn HTMLOptionsCollection_set_selected_index(mut rt: js.Runtime, this: Handle
     let n = collection_owner(rt, this)
     HTMLSelectElement_set_selected_index(mut rt.host.doc, n, value)
 }
-pub fn HTMLOptionsCollection_add(mut rt: js.Runtime, this: Handle, element: js.Value, before: js.Value) fails { js.Throw } {
+pub fn HTMLOptionsCollection_add(mut rt: js.Runtime, this: Handle, element: js.Value, before: js.Value) needs { jsjit.RunGenerated } fails { js.Throw } {
     let n = collection_owner(rt, this)
     HTMLSelectElement_add(mut rt, n, element, before)?
 }
@@ -295,7 +295,7 @@ pub fn HTMLOptionsCollection_remove(mut rt: js.Runtime, this: Handle, i: i32) {
     let n = collection_owner(rt, this)
     HTMLSelectElement_remove_2(mut rt.host.doc, n, i)
 }
-pub fn HTMLOptionsCollection_indexed_set(mut rt: js.Runtime, this: Handle, i: u32, option: base.NodeId) fails { js.Throw } {
+pub fn HTMLOptionsCollection_indexed_set(mut rt: js.Runtime, this: Handle, i: u32, option: base.NodeId) needs { jsjit.RunGenerated } fails { js.Throw } {
     let n = collection_owner(rt, this)
     HTMLSelectElement_indexed_set(mut rt, n, i, option)?
 }

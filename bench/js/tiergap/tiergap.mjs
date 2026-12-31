@@ -1,7 +1,7 @@
 // Where Blood's JavaScript tiers stand against Chrome's, on ordinary application code.
 //   npm ci --prefix tests/cdp && python3 bench/js/run.py --fetch --no-build --local   (fixtures, once)
 //   taskset -c 4-11 node bench/js/tiergap/tiergap.mjs --engines engines.json [--out results.json]
-//       [--repeats 3] [--rounds 40] [--only a,b] [--kernels FILE] [--fixtures DIR] [--ref chrome]
+//       [--repeats 3] [--rounds 40] [--only a,b] [--kernels FILE] [--extra lodash.js,vue.js] [--fixtures DIR] [--ref chrome]
 // engines.json: [{ "label": "...", "executablePath": "...", "args": ["..."], "env": { "K": "V" } }, ...]
 // An entry may give "cdp": "ws://127.0.0.1:9222" instead of executablePath for a browser that is already running.
 // Timing is performance.now() inside the page, so protocol time is not counted. See README.md for the rules.
@@ -22,6 +22,7 @@ const repeats = Number(arg('repeats', 3));
 const rounds = Number(arg('rounds', 40));
 const only = arg('only', '');
 const ref = arg('ref', '');
+const extra = arg('extra', '').split(',').filter(Boolean);
 const TARGET_MS = 40;
 const BATCHES = 7;
 
@@ -32,12 +33,13 @@ const files = {
   '/react-dom.js': path.join(fixtures, 'react-dom.js'),
   '/kernels.js': kernelFile,
 };
+for (const name of extra) files['/' + name] = path.join(fixtures, name);
 for (const f of Object.values(files)) if (!fs.existsSync(f)) { console.error('missing ' + f); process.exit(2); }
 const html = `<!doctype html><meta charset="utf-8"><title>tiergap</title><body>
 <script>function BenchmarkSuite(){} function Benchmark(){} function alert(msg){throw Error(msg)}</script>
 <script src="/richards.js"></script><script src="/deltablue.js"></script>
 <script src="/react.js"></script><script src="/react-dom.js"></script>
-<script src="/kernels.js"></script></body>`;
+${extra.map((n) => `<script src="/${n}"></script>`).join('')}<script src="/kernels.js"></script></body>`;
 const server = http.createServer((req, res) => {
   const headers = { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
   if (req.url === '/') { res.writeHead(200, { ...headers, 'content-type': 'text/html; charset=utf-8' }); res.end(html); return; }

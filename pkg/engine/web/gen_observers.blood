@@ -2,6 +2,7 @@
 namespace web.gen
 
 pub fn call_observers(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    provide { jsjit.RunGenerated.Off } {
     let a = js.Args { base, argc }
     try {
         match id {
@@ -166,11 +167,12 @@ pub fn call_observers(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool
         }
         true
     } catch { js.Throw { v } => web.far_call(mut rt, a, v) }
+    }
 }
 
 /// new IntersectionObserver
 @inline(never)
-priv fn observers_0(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_0(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     web.bind.need_new(mut rt, a, "IntersectionObserver")?
     web.bind.need(mut rt, a, 1, "IntersectionObserver")?
     let target = rt.new_target
@@ -184,7 +186,7 @@ priv fn observers_0(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// IntersectionObserver.observe
 @inline(never)
-priv fn observers_13(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_13(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER, web.CLS_INTERSECTION_OBSERVER)?
     web.bind.need(mut rt, a, 1, "IntersectionObserver.observe")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -195,7 +197,7 @@ priv fn observers_13(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// IntersectionObserver.unobserve
 @inline(never)
-priv fn observers_14(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_14(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_INTERSECTION_OBSERVER, web.CLS_INTERSECTION_OBSERVER)?
     web.bind.need(mut rt, a, 1, "IntersectionObserver.unobserve")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -206,7 +208,7 @@ priv fn observers_14(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new IntersectionObserverEntry
 @inline(never)
-priv fn observers_17(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_17(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     web.bind.need_new(mut rt, a, "IntersectionObserverEntry")?
     web.bind.need(mut rt, a, 1, "IntersectionObserverEntry")?
     let target = rt.new_target
@@ -218,7 +220,7 @@ priv fn observers_17(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new ReportingObserver
 @inline(never)
-priv fn observers_34(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_34(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     web.bind.need_new(mut rt, a, "ReportingObserver")?
     web.bind.need(mut rt, a, 1, "ReportingObserver")?
     let target = rt.new_target
@@ -232,7 +234,7 @@ priv fn observers_34(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new ResizeObserver
 @inline(never)
-priv fn observers_38(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_38(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     web.bind.need_new(mut rt, a, "ResizeObserver")?
     web.bind.need(mut rt, a, 1, "ResizeObserver")?
     let target = rt.new_target
@@ -244,7 +246,7 @@ priv fn observers_38(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// ResizeObserver.observe
 @inline(never)
-priv fn observers_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_39(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER, web.CLS_RESIZE_OBSERVER)?
     web.bind.need(mut rt, a, 1, "ResizeObserver.observe")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -257,7 +259,7 @@ priv fn observers_39(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// ResizeObserver.unobserve
 @inline(never)
-priv fn observers_40(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn observers_40(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_RESIZE_OBSERVER, web.CLS_RESIZE_OBSERVER)?
     web.bind.need(mut rt, a, 1, "ResizeObserver.unobserve")?
     let v0 = web.bind.arg(rt, a, 0)

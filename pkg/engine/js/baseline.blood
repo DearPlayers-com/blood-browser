@@ -1,6 +1,6 @@
 namespace js
 
-pub fn baseline_start(mut rt: Runtime, args:u32) fails { Throw } {
+pub fn baseline_start(mut rt: Runtime, args:u32) needs { jsjit.RunGenerated } fails { Throw } {
     push_frame(mut rt,args,0,UNDEFINED,0)?
 }
 
@@ -436,13 +436,13 @@ pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
 
 /// Enter the very same opcode arm as ordinary interpretation. At a
 /// successful boundary the live frame (possibly a different one) owns PC.
-pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value fails { Throw } {
+pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
     rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
     baseline_step(mut rt)?
 }
 
-pub fn baseline_step(mut rt:Runtime) -> Value fails { Throw } {
+pub fn baseline_step(mut rt:Runtime) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     try { dispatch_mode<u8>(mut rt,0)? } catch {
         Throw { v } => {
             if rt.terminated || rt.handlers.is_empty() { fail Throw { v } }
@@ -463,6 +463,7 @@ pub fn baseline_step(mut rt:Runtime) -> Value fails { Throw } {
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     let ok = try {
@@ -482,6 +483,7 @@ test "baseline labels identify decoded instructions, not wide operands" {
         n == p.instructions && n > 1
     } catch { Throw { v } => false }
     assert ok
+    }
 }
 
 /// The R11 index saved here is the checked iterator cursor word. Do
