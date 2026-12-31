@@ -14,7 +14,8 @@ BENCH = ROOT / 'bench/js'
 def build(binary):
     # Same scope as bench/js/count.py, but never modify a tracked source.
     body = (ENGINE / 'interpreter.blood').read_text()
-    body = body[body.index('priv fn unwind_frames'):body.index('\n}', body.index('priv fn dispatch('))+2]
+    body = body[body.index('priv fn unwind_frames'):body.index('\n}', body.index('priv fn dispatch_mode('))+2]
+    body = body[:body.index('priv fn dispatch(')] + body[body.index('priv fn dispatch_mode('):].replace('dispatch_mode(', 'dispatch(').replace(', step:bool', '').replace('let first = true','let step = false; let first = true')
     body = body.replace('unwind_frames(mut rt:', 'opt_count_frames(mut t: OptTrace, mut rt:')
     body = body.replace('dispatch(mut rt:', 'opt_count_body(mut t: OptTrace, mut rt:')
     body = body.replace('try dispatch(mut rt,', 'try opt_count_body(mut t, mut rt,')

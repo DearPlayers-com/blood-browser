@@ -86,7 +86,7 @@ priv fn opt_probe(mut t: OptTrace, rt: Runtime, frame: Frame, pc: u32) {
     }
 }
 
-pub fn opt_trace(mut rt: Runtime, f: Value, mut t: OptTrace) -> Value fails { Throw } {
+pub fn opt_trace(mut rt: Runtime, f: Value, mut t: OptTrace) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let top = rt.top
     let realm = rt.realm
     rt.depth += 1

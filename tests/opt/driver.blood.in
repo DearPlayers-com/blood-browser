@@ -1,10 +1,10 @@
 namespace optbench
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } { opt_bench()? }
+    provide { std.sys.Host, jsjit.RunGenerated.Off } { opt_bench()? }
 }
 
-priv fn opt_bench() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+priv fn opt_bench() -> u8 needs { jsjit.RunGenerated, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     let source = std.sys.Fs.read_text(args[0])?
     let rt = js.Runtime.new()?
@@ -30,6 +30,7 @@ priv fn opt_bench() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails
             let g = js.opt_build(rt,index,t.feedback)
             if !js.opt_verify(g) { return 3 }
             js.opt_optimize(mut g)
+            if args.len() > 1 { std.sys.Stdio.write_out(js.opt_print(g))? }
             if !js.opt_verify(g) { return 4 }
             let r = js.opt_invoke(mut rt,f,g,mut t.feedback)?
             if !rt.same_value(r.result,expected) {

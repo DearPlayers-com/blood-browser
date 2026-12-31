@@ -18,7 +18,7 @@ priv fn opt_publish(mut rt: Runtime, base: u32, regs: [u32], v: [Value]) {
 
 /// Materialize outermost first. The caller's pc is already past the
 /// inlined call; the callee returns to its original absolute destination.
-priv fn opt_restore(mut rt: Runtime, g: OptGraph, state: u32, v: [Value]) fails { Throw } {
+priv fn opt_restore(mut rt: Runtime, g: OptGraph, state: u32, v: [Value]) needs { jsjit.RunGenerated } fails { Throw } {
     let path: Vec<u32> = []
     let s = state
     while s != NIL { path.push(s); s = g.states[s].parent }
@@ -79,7 +79,7 @@ priv fn opt_target(mut feedback: OptFeedback, rt: Runtime, g: OptGraph, pc: u32)
 /// use the baseline's one-operation contract, with a full reload barrier.
 /// Region mode also accepts a borrowed top frame (including an OSR entry).
 /// Stop before any operation whose slow helper assumes root-frame ownership.
-pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed: bool = false) -> OptRun fails { Throw } {
+pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed: bool = false) -> OptRun needs { jsjit.RunGenerated } fails { Throw } {
     let fi = rt.frames.len()-1
     let frame = rt.frames[fi]
     if g.blocks.is_empty() || frame.func != g.func || frame.pc != g.blocks[0].pc {
@@ -135,7 +135,7 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                     // The call window is live during the poll. Publish it
                     // before collection, just as a non-inlined CALL would.
                     if rt.fuel <= 1 { opt_restore(mut rt,g,n.state,values)? }
-                    charge_base(mut rt)?
+                    opt_charge(mut rt)?
                     run.entered += 1
                 }
                 .Environment => { val = rt.val(x.ix()+3) }
@@ -193,7 +193,7 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                 opt_publish(mut rt,base,g.blocks[b].out,values)
                 rt.frames[fi].pc = d.next
             }
-            charge_base(mut rt)?
+            opt_charge(mut rt)?
         }
         pred = b
         b = if taken { g.blocks[b].taken } else { g.blocks[b].next }
@@ -208,7 +208,7 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
 
 /// Differential driver for ordinary zero-argument roots, not a page hook.
 /// A miss resumes the real interpreter, including its exception machinery.
-pub fn opt_invoke(mut rt: Runtime, f: Value, g: OptGraph, mut feedback: OptFeedback) -> OptRun fails { Throw } {
+pub fn opt_invoke(mut rt: Runtime, f: Value, g: OptGraph, mut feedback: OptFeedback) -> OptRun needs { jsjit.RunGenerated } fails { Throw } {
     if !rt.frames.is_empty() || !rt.handlers.is_empty() || rt.class_of(f) != CLASS_FUNCTION ||
         rt.heap[f.ix()+2].to_u32() != g.func || g.blocks.is_empty() || rt.funcs[g.func].generator ||
         rt.funcs[g.func].async_fn || rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
@@ -239,28 +239,41 @@ pub fn opt_invoke(mut rt: Runtime, f: Value, g: OptGraph, mut feedback: OptFeedb
     move run
 }
 
-/// Reuse the baseline slow-step contract. The IR also admits ordinary
-/// slow_op instructions that the baseline hands off permanently. With
-/// handlers active leave all unwinding to the original dispatcher.
-priv fn opt_step(mut rt: Runtime, frame: Frame, pc: u32, d: BaselineOp) -> Value fails { Throw } {
-    if rt.handlers.is_empty() {
-        let op = d.op
-        if op == REGEXP_LITERAL || op == TO_ARGS || op == REST || op == DEL || op == FOR_KEYS ||
-            op == METHOD || op == ACCESS || op == PROTO || op == PARAMETERS_DONE ||
-            op == NEW_LIST || op == DIRECT_LIST || (op == NEXT && d.c != 0) {
-            rt.frames[0].pc = d.next
-            slow_op(mut rt,frame,op,frame.base+d.a,d.b,d.c)?
-            return EMPTY
+
+priv fn opt_charge(mut rt: Runtime) needs { jsjit.RunGenerated } fails { Throw } {
+    rt.fuel -= 1
+    if rt.fuel <= 0 { rt.safepoint(); rt.poll()?; rt.refuel() }
+}
+
+/// Use the integrated VM's step contract, including any callee frames
+/// created by the instruction. Non-local transfers finish in dispatch.
+priv fn opt_step(mut rt: Runtime, frame: Frame, pc: u32, d: BaselineOp) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if d.op == SWITCH || d.op == EXIT || d.op == RESUME { return run_frames(mut rt,0,0)? }
+    loop {
+        let v = dispatch_mode(mut rt,0,true) catch {
+            Throw { v } => {
+                if rt.terminated || rt.handlers.is_empty() { fail Throw { v } }
+                let last = rt.handlers.len()-1
+                let h = rt.handlers[last]
+                rt.handlers.truncate(last)
+                rt.frames.truncate(h.frame.to_u64()+1)
+                rt.frames[h.frame].pc = h.pc
+                let f = rt.frames[h.frame]
+                rt.realm = f.realm
+                rt.top = f.base + rt.funcs[f.func].regs
+                rt.stack[f.base+1] = h.env
+                rt.stack[h.dst] = v
+                if h.cleanup { rt.stack[h.dst+1] = FALSE }
+                return run_frames(mut rt,0,0)?
+            }
         }
-        if op == COERCIBLE {
-            rt.frames[0].pc = d.next
-            if rt.stack[frame.base+d.a].is_nullish() { fail rt.type_error("Cannot destructure null or undefined") }
-            return EMPTY
-        }
+        if !v.is_empty() { return v }
+        if rt.frames.len() == 1 { break }
     }
-    // A strict tail call must not acquire even one extra JS frame.
-    if (d.op == CALL || d.op == BARE_CALL || d.op == INVOKE) && rt.funcs[frame.func].strict &&
-        rt.handlers.is_empty() && tail_return(rt.code,d.next,d.a) { return run_frames(mut rt,0,0)? }
-    let packet = (pc.to_u64() << 32) | (rt.fuel.to_u64() & 0x00ff_ffff)
-    baseline_exit(mut rt,packet)?
+    let current = rt.frames[0]
+    if current.func != frame.func || current.base != frame.base || current.window != frame.window ||
+        (current.pc != d.next && !(opt_cond(d.op) && current.pc == d.b)) {
+        return run_frames(mut rt,0,0)?
+    }
+    EMPTY
 }
