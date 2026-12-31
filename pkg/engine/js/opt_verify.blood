@@ -20,10 +20,13 @@ priv fn opt_types(g: OptGraph, n: OptNode) -> bool {
         .Epoch | .Room | .Generic | .Call | .Enter => r is .Effect
         .Present => a is .Tagged && r is .Tagged
         .Bounds => a is .I32 && b is .I32 && r is .I32
+        .CheckedPair => a is .Tagged && b is .Tagged && r is .I32 && n.imm <= 1
         .Checked => a is .I32 && b is .I32 && r is .I32 && (n.imm <= 2 || n.imm == 4 || n.imm == 8)
         .Arithmetic => a == b && r == a && ((a is .I32 && (n.imm <= 2 || n.imm >= 6 && n.imm <= 11 && n.imm != 8)) ||
             (a is .F64 && n.imm <= 3))
         .Select => (a is .I32 | .Bool) && b is .Tagged && c is .Tagged && r is .Tagged
+        .AtomEqual => a is .Tagged && b is .Tagged && r is .Bool
+        .Nullish => a is .Tagged && r is .Bool
         .Compare => a == b && (a is .I32 | .F64) && r is .Bool && n.imm >= 12 && n.imm <= 19
         .Elements => a is .Ref && r is .Ref
         .Capacity => a is .Ref && r is .I32

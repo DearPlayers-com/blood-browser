@@ -54,3 +54,33 @@ test "optimizer extended GP, SSE, stack and control moves" {
     assert want.len() == m.bytes.len()
     for i in 0..want.len() { assert want[i] == m.bytes[i] }
 }
+
+/// 32-bit ALU: r/m destination, register source. A dword result clears
+/// the upper half, as required for unsigned list addressing.
+pub fn X64.alu_reg(mut m:X64,opcode:u8,dst:u32,src:u32) {
+    if dst >= 8 || src >= 8 { m.bytes.push(0x40 | ((src>>3)<<2).to_u8() | (dst>>3).to_u8()) }
+    m.emit([opcode,0xc0 | ((src&7)<<3).to_u8() | (dst&7).to_u8()])
+}
+
+pub fn X64.alu_imm(mut m:X64,group:u8,dst:u32,imm:u32) {
+    if dst >= 8 { m.bytes.push(0x41) }
+    let small = imm < 128 || imm >= 0xffff_ff80
+    m.emit([if small { 0x83 } else { 0x81 },0xc0 | (group<<3) | (dst&7).to_u8()])
+    if small { m.bytes.push(imm.to_u8()) } else { m.word(imm) }
+}
+
+/// mov disp8(%rdx,index,8),dst. Only for proven inline offsets.
+pub fn X64.field(mut m:X64,dst:u32,index:u32,off:u32) {
+    m.emit([0x48 | ((dst>>3)<<2).to_u8() | ((index>>3)<<1).to_u8(),0x8b,
+        0x44 | ((dst&7)<<3).to_u8(),0xc2 | ((index&7)<<3).to_u8(),(off*8).to_u8()])
+}
+
+test "optimizer ALU and indexed register operands" {
+    let m = X64.new()
+    m.alu_reg(1,13,14)
+    m.alu_imm(4,12,255)
+    m.field(15,12,3)
+    let want:Vec<u8> = [0x45,1,0xf5,0x41,0x81,0xe4,255,0,0,0,0x4e,0x8b,0x7c,0xe2,24]
+    assert want.len() == m.bytes.len()
+    for i in 0..want.len() { assert m.bytes[i] == want[i] }
+}

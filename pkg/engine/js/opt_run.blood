@@ -120,6 +120,11 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                 .Argument => { val = if n.imm < frame.argc { rt.stack[frame.args+n.imm] } else { UNDEFINED } }
                 .Phi => { val = incoming[n.imm] }
                 .Constant => { val = Value { bits:n.bits } }
+                .Nullish => { val = Value.bool(if n.imm >= 14 { x.is_null() } else { x.is_nullish() || rt.class_of(x) == CLASS_HOST_ALL }) }
+                .AtomEqual => {
+                    miss = x != y && x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0
+                    val = Value.bool((x == y) == (n.imm == 14))
+                }
                 .Select => {
                     let yes = if g.nodes[n.x].rep is .Bool { x == TRUE } else { x.as_int() != 0 }
                     val = if yes { y } else { values[n.z] }
@@ -168,6 +173,10 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                 }
                 .Bounds => { miss = x.as_int() < 0 || x.as_int() >= y.as_int() }
                 .Present => { miss = x.is_empty() }
+                .CheckedPair => {
+                    miss = !x.is_int() || !y.is_int()
+                    if !miss { val = opt_number(n.imm,x,y,false); miss = val.is_empty() }
+                }
                 .Checked | .Arithmetic | .Compare => {
                     val = opt_number(n.imm,x,y,g.nodes[n.x].rep is .F64)
                     miss = val.is_empty()

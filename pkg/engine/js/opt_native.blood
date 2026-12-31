@@ -53,6 +53,10 @@ priv fn opt_edge_code(mut m: jsjit.X64, g: OptGraph, a: OptAlloc, from: u32, to:
         for other in pending {
             if a.loc[g.blocks[from].out[g.nodes[other].imm]] == a.loc[id] { hazard = true; break }
         }
+        if !hazard && a.loc[id] < 16 && a.loc[src] < 16 {
+            m.gp(a.loc[id],a.loc[src])
+            continue
+        }
         opt_read(mut m,g,a,src,0)
         if a.raw[id] == 1 && g.nodes[src].op is .Constant { m.emit([0x89,0xc0]) }
         if hazard {
@@ -91,6 +95,7 @@ priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
     let n = g.nodes[e.id]
     let s = n.state
     let origin = g.states[s].pc
+    if n.op is .Room { opt_word(mut m,63,1) }
     if e.reason == 2 || e.reason == 3 {
         if n.x != NIL {
             opt_read(mut m,g,a,n.x,0)
@@ -106,7 +111,7 @@ priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
         opt_word(mut m,36,g.blocks[0].pc)
         opt_word(mut m,37,g.states[s].func)
         opt_word(mut m,38,n.origin)
-        opt_word(mut m,41,if n.op is .Checked { 2 } else if n.op is .Int | .IntPair { 1 } else { 3 })
+        opt_word(mut m,41,if n.op is .Checked { 2 } else if n.op is .Int | .IntPair | .CheckedPair { 1 } else { 3 })
     }
     if g.states[s].parent != NIL {
         let parent = g.states[s].parent
@@ -166,11 +171,14 @@ priv fn opt_branch(mut m:jsjit.X64, mut exits:Vec<OptExit>,g:OptGraph,a:OptAlloc
         opt_edge_code(mut m,g,a,b,taken,fall)
         return
     }
-    opt_read(mut m,g,a,n.x,0)
     let normal = m.label()
+    if n.bits == 0 { opt_read(mut m,g,a,n.x,0) }
     if n.bits != 0 {
-        opt_read(mut m,g,a,n.y,6)
-        m.emit([0x39,0xf0])
+        let reg = a.loc[n.x]
+        if reg >= 16 { opt_read(mut m,g,a,n.x,0); reg = 0 }
+        if g.nodes[n.y].op is .Constant { m.alu_imm(7,reg,g.nodes[n.y].bits.to_u32()) }
+        else if a.loc[n.y] < 16 { m.alu_reg(0x39,reg,a.loc[n.y]) }
+        else { opt_read(mut m,g,a,n.y,6); m.alu_reg(0x39,reg,6) }
         let cc = relation(n.bits.to_u32(),false)
         m.jump(if n.imm == JF { cc } else { cc ^ 1 },normal)
     } else if n.imm == JNULL || n.imm == JEMPTY || n.imm == JDEF {
@@ -263,7 +271,7 @@ pub fn opt_compile(g:OptGraph, targets:[u64],count:bool = false) -> OptNative {
                 break
             }
             let miss = NIL
-            if opt_guard(n.op) || n.op is .Scope | .Holder {
+            if opt_guard(n.op) || n.op is .Scope | .Holder | .Nullish {
                 if n.state == NIL { return OptNative {} }
                 miss = opt_exit(mut m,mut exits,id,if n.op is .Room { 4 } else { 2 })
                 if opt_guard(n.op) { guards += 1 }

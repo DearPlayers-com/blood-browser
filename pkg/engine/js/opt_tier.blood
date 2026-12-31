@@ -61,11 +61,25 @@ priv fn opt_pick(mut rt:Runtime,frame:Frame,ptr:u64,hot:bool,entry:u64) -> u64 n
     rt.tier[6][pc] += 1
     if !force && rt.tier[6][pc]&255 < 4 { return ptr }
     rt.tier[6][pc] |= 255
+    // Straight-line code still runs in the baseline, and remains
+    // eligible for expansion into a hot caller. Avoid building an SSA
+    // graph for every short function seen at the dispatch boundary.
+    if !force {
+        let q = f.start
+        let cycle = false
+        while q < f.end {
+            let ins = decode_base(rt,q)
+            if ins.op == SWITCH { return ptr }
+            if (opt_cond(ins.op) || ins.op == JMP) && ins.b <= q { cycle = true; break }
+            q = ins.next
+        }
+        if !cycle { return ptr }
+    }
     let started = std.perf.now_ns()
     defer { rt.tier[0][50] += std.perf.now_ns()-started }
     rt.tier[0][51] += 1
     let feedback = opt_feedback(rt)
-    let g = opt_build(rt,frame.func,feedback,pc,pc != f.start && !force)
+    let g = opt_build(rt,frame.func,feedback,pc,pc != f.start && !force && rt.tier[0][63] == 0)
     if g.blocks.is_empty() { return ptr }
     if rt.tier[0][58] != 0 {
         for i in 0..g.poly.len() { for k in 1..4 { g.poly[i].shapes[k] = 0 } }
@@ -129,6 +143,19 @@ priv fn opt_decode_exit(mut rt:Runtime) needs { jsjit.RunGenerated } fails { Thr
     }
     let frame = rt.frames[rt.frames.len()-1]
     let d = decode_base(rt,frame.pc)
+    if rt.tier[0][63] != 0 {
+        // A poll before an expanded call is a frequent side exit.
+        // Tier its continuation too, so the baseline return stub can
+        // get back to the optimized loop without another OSR poll.
+        if rt.tier[0][57] == 0 && d.next < rt.funcs[frame.func].end && d.next < rt.tier[2].len() {
+            let next = frame
+            next.pc = d.next
+            let target = rt.tier[2][d.next]
+            let floor = rt.tier[0][48]
+            let _ = opt_pick(mut rt,next,target,true,floor)
+        }
+        rt.tier[0][63] = 0
+    }
     if d.op == CALL || d.op == BARE_CALL {
         let f = rt.stack[frame.base+d.b]
         if rt.class_of(f) == CLASS_FUNCTION {

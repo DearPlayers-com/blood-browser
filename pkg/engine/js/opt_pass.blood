@@ -338,6 +338,7 @@ pub fn opt_optimize(mut g: OptGraph) {
     opt_simplify(mut g)
     opt_refine(mut g)
     opt_pairs(mut g)
+    opt_checked_pairs(mut g)
     opt_dead(mut g)
 }
 

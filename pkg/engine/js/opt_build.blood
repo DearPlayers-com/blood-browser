@@ -45,9 +45,19 @@ priv fn opt_arithmetic(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, stat
     if op == JFCMP || (op >= BIN && op < UN) {
         let cmp = op == JFCMP
         let k = if cmp { d.extra } else { op-BIN }
-        if !opt_numeric(k,mode) || (cmp && (k < 12 || d.c == NIL)) { return false }
+        if cmp && d.c == NIL {
+            let yes = opt_emit(mut g,b,OptNode { op:.Nullish, rep:.Bool, x:r[d.a], imm:k, state })
+            let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, x:yes, state, imm:if k&1 != 0 { JT } else { JF } })
+            return true
+        }
+        if !opt_numeric(k,mode) || (cmp && k < 12) { return false }
         let rhs = opt_rhs(mut g,b,rt,r,d.c)
-        let v = opt_math(mut g,b,state,r[if cmp { d.a } else { d.b }],rhs,k,mode)
+        let left = r[if cmp { d.a } else { d.b }]
+        let constant = Value { bits:g.nodes[rhs].bits }
+        let atom = (k == 14 || k == 15) && g.nodes[rhs].op is .Constant &&
+            constant.is_string() && rt.heap[constant.ix()] & HF_ATOM != 0
+        let v = if atom { opt_emit(mut g,b,OptNode { op:.AtomEqual, rep:.Bool, x:left, y:rhs, imm:k, state }) }
+            else { opt_math(mut g,b,state,left,rhs,k,mode) }
         if cmp { let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, state, x:v, imm:JF }) }
         else { r[d.a] = opt_box(mut g,b,v) }
         return true

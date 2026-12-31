@@ -129,9 +129,48 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
     let n = g.nodes[id]
     if n.op is .Input | .Phi | .Constant { return true }
     if a.same[id] != NIL && !(n.op is .Present | .Bounds) { return true }
+    if opt_direct(mut m,g,a,id,miss) { return true }
     if n.x != NIL { opt_read(mut m,g,a,n.x,0) }
     if n.y != NIL && !(n.op is .Int | .Number) { opt_read(mut m,g,a,n.y,6) }
     match n.op {
+        .Nullish => {
+            let done = m.label()
+            if n.imm < 14 {
+                let primitive = m.label()
+                check_tag(mut m,false,TAG_OBJECT)
+                m.jump(5,primitive)
+                m.emit([0x89,0xc0])
+                bounded(mut m,miss)
+                m.emit([0x80,0x7c,0xc2,4,46])
+                m.cc_bool(4,FALSE.bits)
+                m.jump(16,done)
+                m.bind(primitive)
+                m.emit([0x48,0x83,0xc8,1])
+            }
+            m.imm(6,NULL.bits)
+            m.emit([0x48,0x39,0xf0])
+            m.cc_bool(4,FALSE.bits)
+            m.bind(done)
+        }
+        .AtomEqual => {
+            let same = m.label()
+            let different = m.label()
+            let done = m.label()
+            m.emit([0x48,0x39,0xf0])
+            m.jump(4,same)
+            check_tag(mut m,false,TAG_STRING)
+            m.jump(5,different)
+            m.emit([0x89,0xc0])
+            bounded(mut m,miss)
+            m.emit([0xf6,0x44,0xc2,5,4])
+            m.jump(4,miss)
+            m.bind(different)
+            m.imm(0,if n.imm == 14 { FALSE.bits } else { TRUE.bits })
+            m.jump(16,done)
+            m.bind(same)
+            m.imm(0,if n.imm == 14 { TRUE.bits } else { FALSE.bits })
+            m.bind(done)
+        }
         .Select => {
             if g.nodes[n.x].rep is .Bool { m.emit([0xa8,1]) }
             else { m.emit([0x85,0xc0]) }
@@ -148,6 +187,17 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
             else { m.emit([0xf2,0x0f,0x2a,0xc0]); m.lane(true,0,0) }
         }
         .Int => { check_tag(mut m,false,TAG_INT); m.jump(5,miss); m.emit([0x89,0xc0]) }
+        .CheckedPair => {
+            // R10d = union of mismatch bits from both tags. On signed
+            // overflow the RHS cannot be zero, so CMOVO can use it as
+            // a nonzero failure flag. Just one conditional exit.
+            m.emit([0x49,0x89,0xc3,0x49,0x31,0xf3,0x49,0xc1,0xeb,48,0x49,0x89,0xc2,0x49,0xc1,0xea,48,0x41,0x81,0xf2])
+            m.word(TAG_INT.to_u32())
+            m.emit([0x45,0x09,0xda])
+            if n.imm == 0 { m.emit([0x01,0xf0]) } else { m.emit([0x29,0xf0]) }
+            m.emit([0x44,0x0f,0x40,0xd6,0x45,0x85,0xd2])
+            m.jump(5,miss)
+        }
         .IntPair => {
             // Different tags or a non-int left tag take the same exit.
             m.emit([0x48,0x31,0xc6,0x48,0xc1,0xee,48,0x49,0x89,0xc2,0x49,0xc1,0xea,48,0x41,0x81,0xf2])
@@ -275,5 +325,29 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
         _ => { return false }
     }
     if !(n.rep is .Effect) && a.same[id] == NIL { opt_write(mut m,a.loc[id]) }
+    true
+}
+
+/// Use the actual assigned registers for arithmetic and direct fields.
+/// Only the fallback selector needs to shuttle both operands via RAX/RSI.
+priv fn opt_direct(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> bool {
+    let n = g.nodes[id]
+    let dst = a.loc[id]
+    if dst >= 16 || n.x == NIL { return false }
+    let x = a.loc[n.x]
+    if n.op is .Slot && x < 16 && n.imm < 16 {
+        m.field(dst,x,n.imm)
+        return true
+    }
+    if !(n.op is .Checked | .Arithmetic) || !(n.rep is .I32) { return false }
+    let group = match n.imm { 0 => 0u8, 1 => 5u8, 9 => 4u8, 10 => 1u8, 11 => 6u8, _ => 255u8 }
+    if group == 255 { return false }
+    let right = g.nodes[n.y]
+    let y = a.loc[n.y]
+    if y >= 16 && !(right.op is .Constant) { return false }
+    if x < 16 { m.gp(dst,x) } else { opt_read(mut m,g,a,n.x,0); m.gp(dst,0) }
+    if right.op is .Constant { m.alu_imm(group,dst,right.bits.to_u32()) }
+    else { m.alu_reg(group*8+1,dst,y) }
+    if n.op is .Checked { m.jump(0,miss) }
     true
 }

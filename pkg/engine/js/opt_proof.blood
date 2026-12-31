@@ -157,3 +157,25 @@ priv fn opt_choice_range(g:OptGraph,id:u32,key:u32,lo:i64,hi:i64,depth:u32) -> (
     let (b,u,v) = opt_choice_range(g,n.z,subject,noLo,noHi,depth+1)
     (a && b,std.num.min(x,u),std.num.max(y,v))
 }
+
+/// Transfer the proof obligation from a one-use tag pair to its checked
+/// consumer. Both tests share exactly the same pre-operation recipe.
+priv fn opt_checked_pairs(mut g:OptGraph) {
+    let uses = Vec.filled(g.nodes.len(),0u32)
+    for n in g.nodes {
+        if n.dead { continue }
+        for v in [n.x,n.y,n.z] { if v != NIL { uses[v] += 1 } }
+    }
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        if n.dead || !(n.op is .Checked) || n.imm > 1 || uses[n.x] != 1 || uses[n.y] != 1 { continue }
+        let x = g.nodes[n.x]
+        let y = g.nodes[n.y]
+        if !(x.op is .IntPair) || !(y.op is .Unbox) || x.state != n.state || x.y != y.x || x.block != n.block { continue }
+        g.nodes[n.x].dead = true
+        g.nodes[n.y].dead = true
+        g.nodes[i].op = .CheckedPair
+        g.nodes[i].x = x.x
+        g.nodes[i].y = x.y
+    }
+}

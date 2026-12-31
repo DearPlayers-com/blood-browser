@@ -34,6 +34,14 @@ for prefix in ['4881c4','4881ec','3d']:
     forms.add(bytes.fromhex(prefix)+imm)
 for cc in [2,3,4,5,6,7,12,13,14,15]:
     forms.add(bytes([15,0x90+cc,0xc0,12,2]))
+for dst,src in [(13,14),(3,12),(15,5),(3,5)]:
+    rex = 0x40 | (src>>3)<<2 | dst>>3
+    for opcode in [1,0x29,0x21,9,0x31,0x39]:
+        forms.add(bytes(([rex] if rex!=0x40 else [])+[opcode,0xc0 | ((src&7)<<3) | (dst&7)]))
+    for group in [0,5,4,1,6,7]:
+        for op,value in [(0x81,imm),(0x83,b'\x05')]:
+            forms.add(bytes(([0x41] if dst>7 else [])+[op,0xc0|(group<<3)|(dst&7)])+value)
+    forms.add(bytes([0x48|((dst>>3)<<2)|((src>>3)<<1),0x8b,0x44|((dst&7)<<3),0xc2|((src&7)<<3),24]))
 with tempfile.TemporaryDirectory() as d:
     p = Path(d)/'data'
     rows = []

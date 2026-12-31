@@ -8,7 +8,7 @@ pub enum OptRep { Tagged, I32, F64, Bool, Ref, Effect }
 pub enum OptOp {
     Input, Phi, Constant, Argument, Environment, Box, Unbox,
     Int, IntPair, Number, Shape, Poly, Callee, Dense, Bounds, Present, Epoch, Room,
-    Checked, Arithmetic, Compare, Select, Length, Capacity, Elements, Element, WriteElement,
+    Checked, CheckedPair, Arithmetic, Compare, Nullish, AtomEqual, Select, Length, Capacity, Elements, Element, WriteElement,
     Slot, WriteSlot, Holder, Scope, Call, Generic, Branch, Return, Enter
 }
 
@@ -101,12 +101,12 @@ pub fn opt_failed(mut f: OptFeedback, func: u32, pc: u32, op: OptOp, x: Value, y
     s.left = x.bits
     s.right = y.bits
     s.failures += 1
-    s.mode = if s.mode == 0 && (op is .Checked || ((op is .Int | .IntPair) && x.is_number() && y.is_number())) { 1 } else { 2 }
+    s.mode = if s.mode == 0 && (op is .Checked || ((op is .Int | .IntPair | .CheckedPair) && x.is_number() && y.is_number())) { 1 } else { 2 }
     opt_record(mut f,s)
 }
 
 priv fn opt_guard(op: OptOp) -> bool {
-    op is .Int | .IntPair | .Number | .Shape | .Poly | .Callee | .Dense | .Bounds | .Present | .Epoch | .Room | .Checked
+    op is .Int | .IntPair | .Number | .Shape | .Poly | .Callee | .Dense | .Bounds | .Present | .Epoch | .Room | .Checked | .CheckedPair | .AtomEqual
 }
 
 priv fn opt_barrier(op: OptOp) -> bool { op is .Generic | .Call }
