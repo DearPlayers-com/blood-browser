@@ -64,6 +64,15 @@ pub struct Regex {
     canon_from: Vec<u32>
     canon_to: Vec<u32>
 
+    /// Lower bound from the straight-line part. Exact if it reaches an
+    /// absolute end assertion without crossing a variable-width operation.
+    minimum: u64 = 0
+    exact_tail: bool = false
+    /// A mandatory literal not already covered by prefix search.
+    inner_from: u32 = 0
+    inner_len: u32 = 0
+    inner_offset: u64 = 0
+    inner_fixed: bool = false
     seek: Seek
     /// For `Seek.Text`: the text every match starts with, in `text`. For `Seek.Unit`: the one unit.
     seek_from: u32

@@ -666,6 +666,7 @@ priv fn plan(mut r: Regex, t: Tree, root: u32) {
         }
     }
     plan_seek(mut r)
+    plan_width(mut r)
     if anchored(t)[root.to_u64()] { r.seek = .Start }
     let best: u32 = 0
     if r.code.any({ i => i.op == .Run || i.op == .RunLazy || i.op == .Split || i.op == .Count }) {
@@ -840,4 +841,37 @@ priv fn plan_need(mut r: Regex, t: Tree, id: u32, mut best: u32, depth: u32) {
         .Repeat => { if n.b > 0 { plan_need(mut r, t, n.a, mut best, depth + 1) } },
         _ => {},
     }
+}
+
+/// Stop at control flow (including assertions with subprograms). A point
+/// consumes at least one unit, but can change the offset of later literals.
+/// Even MAX_CODE repetitions of the largest count fit in u64.
+@overflow(wrap)
+priv fn plan_width(mut r: Regex) {
+    let fixed = true
+    let width: u64 = 0
+    for i in r.code {
+        match i.op {
+            .Char | .Pair | .Set => { width += 1 }
+            .Point => { width += 1; fixed = false }
+            .Text => {
+                if width != 0 && i.b > r.inner_len && r.seek != .Text {
+                    r.inner_from = i.a
+                    r.inner_len = if i.b > 64 { 64 } else { i.b }
+                    r.inner_fixed = fixed
+                    r.inner_offset = width
+                }
+                width += i.b.to_u64()
+            }
+            .Run | .RunLazy => {
+                let l = r.loops[i.a.to_u64()]
+                width += l.least.to_u64()
+                fixed = fixed && !l.points && l.least == l.most
+            }
+            .Save | .Clear | .Bol | .BolLine | .Word | .NotWord | .EolLine | .EolFinal => {}
+            .Eol => { r.exact_tail = fixed; break }
+            _ => break
+        }
+    }
+    r.minimum = width
 }

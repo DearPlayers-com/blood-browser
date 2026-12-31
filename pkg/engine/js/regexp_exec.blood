@@ -68,6 +68,12 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
     let at: u64 = start
     // A search that begins inside a pair begins with the pair.
     if points && splits_pair(input, at) { at -= 1 }
+    if r.minimum > n - at { return .NoMatch }
+    if r.exact_tail {
+        if sticky && at != n - r.minimum { return .NoMatch }
+        at = n - r.minimum
+        if points && splits_pair(input, at) { return .NoMatch }
+    }
     // A literal search has no alternative, registers or backtracking stack.
     // Unicode lone surrogates compile to Point, never Char/Text.
     if r.code.len() == 2 && r.group_count == 0 && budget >= 6 {
@@ -107,8 +113,17 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
     loop {
         if !sticky {
             at = candidate(r, input, at, points)
-            if at > n { return .NoMatch }
-            if r.need != EOF && at >= need {
+            if at > n - r.minimum { return .NoMatch }
+            if r.inner_len != 0 && at >= need {
+                let hit = inner(r, input, at)
+                if hit == n { return .NoMatch }
+                if r.inner_fixed {
+                    if r.seek == .Start && hit != 0 { return .NoMatch }
+                    at = hit
+                    if points && splits_pair(input, at) { at += 1; continue }
+                }
+                need = hit + 1
+            } else if r.inner_len == 0 && r.need != EOF && at >= need {
                 need = T.find(input, at, n, r.need)
                 if need == n { return .NoMatch }
                 need += 1
@@ -744,7 +759,13 @@ priv fn latin_run<T: Unit>(r: Regex, class: u32, xs: [T], start: u64, end: u64) 
 pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, mut out: [i64; 20]) -> bool {
     let n: u64 = input.len()
     if start > n { return false }
+    if r.minimum > n - start { return false }
     let at: u64 = start
+    if r.exact_tail {
+        if sticky && start != n - r.minimum { return false }
+        at = n - r.minimum
+    }
+    let need: u64 = 0
     let nregs: u64 = (r.group_count.to_u64() + 1) * 2
     loop {
         if !sticky {
@@ -758,6 +779,17 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
                 at = candidate(r, input, at, false)
                 if at > n { return false }
             }
+        }
+        if at > n - r.minimum { return false }
+        if !sticky && r.inner_len != 0 && at >= need {
+            let hit = inner(r, input, at)
+            if hit == n { return false }
+            if r.inner_fixed {
+                if r.seek == .Start && hit != 0 { return false }
+                at = hit
+                if at > n - r.minimum { return false }
+            }
+            need = hit + 1
         }
         let pos: u64 = at
         let ok = true
@@ -814,4 +846,17 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
         if sticky || at >= n || r.seek == .Start { return false }
         at += 1
     }
+}
+
+/// Earliest start consistent with the next occurrence. With a variable
+/// prefix the caller can only rule out starts *after* this bound once
+/// another search fails. Keep the bound so scans never overlap by more
+/// than the length of the (capped) needle.
+@overflow(wrap)
+priv fn inner<T: Unit>(r: Regex, xs: [T], at: u64) -> u64 {
+    let a = r.inner_from.to_u64()
+    let want = r.text.view_of()[a..a + r.inner_len.to_u64()]
+    let hit = T.find_text(xs, at + r.inner_offset, xs.len(), want)
+    if hit == xs.len() { return hit }
+    hit - r.inner_offset
 }
