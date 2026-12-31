@@ -28,7 +28,11 @@ priv fn invoke(mut rt:js.Runtime, f:js.Value, plan:js.Baseline, ptr:u64, mut sta
     js.baseline_start(mut rt,top)?
     loop {
         let frame = rt.frames[0]
+        if frame.pc < plan.start || frame.pc-plan.start >= plan.asm64.labels.len() {
+            fail rt.range_error("Invalid baseline PC")
+        }
         let offset = plan.asm64.labels[frame.pc-plan.start]
+        if offset >= plan.asm64.bytes.len() { fail rt.range_error("Invalid baseline entry") }
         let fuel = rt.fuel.to_u64()
         let packet = Enter.run(ptr+offset.to_u64(),mut rt.stack[frame.base.to_u64()..rt.top.to_u64()],mut rt.heap,fuel,mut stats.count)
         let reason = (packet>>24)&255
@@ -68,11 +72,14 @@ priv fn measure(src:str, n:u64) -> u8 needs { Enter, jsjit.Code, std.sys.Stdio }
         for _ in 0..n {
             let start = std.perf.now_ns()
             let expected = rt.call_open(f,js.UNDEFINED,[])?
+            let elapsed = std.perf.now_ns()-start
+            let root = rt.push(expected)
             let middle = std.perf.now_ns()
             result = invoke(mut rt,f,plan,ptr,mut stats)?
-            interp += middle-start
+            interp += elapsed
             native += std.perf.now_ns()-middle
-            if result != expected && !(result.is_number() && expected.is_number() && result.as_num() == expected.as_num()) {
+            rt.top = root
+            if !rt.same_value(result,expected) {
                 std.sys.Stdio.eprintln("mismatch: ${expected.bits} != ${result.bits}")
                 return 5
             }

@@ -462,17 +462,52 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
     } else if op == INDEX || op == SETINDEX || op == ITER || op == NEXT || op == CLOSE_ITER ||
         op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
         slow_op(mut rt,frame,op,dst,b,c)?
-    } else if (op == CALL || op == BARE_CALL) && rt.class_of(rt.stack[base+b]) == CLASS_FUNCTION {
-        if op == BARE_CALL { rt.stack[base+b+1] = UNDEFINED }
+    } else if op == CALL || op == BARE_CALL || op == INVOKE {
+        let window = base+b
+        let argc = c
+        if op == INVOKE {
+            let site = frame.first_site+c
+            let receiver = rt.stack[window]
+            let param = rt.sites[site].parameter.to_u32()
+            window = base+rt.sites[site].scratch.to_u32()
+            let function = method_lookup(mut rt,site,receiver)?
+            rt.stack[window] = function
+            rt.stack[window+1] = receiver
+            argc = if param == 0 { 0 } else { 1 }
+            if param != 0 { rt.stack[window+2] = rt.stack[base+param-1] }
+        } else if op == BARE_CALL { rt.stack[window+1] = UNDEFINED }
         charge_base(mut rt)?
-        let depth = rt.handlers.len()
-        push_frame(mut rt,base+b,c,UNDEFINED,dst)?
-        let result = run_frames(mut rt,1,depth)?
-        rt.realm = frame.realm
-        rt.top = base + rt.funcs[frame.func].regs
-        rt.frames.truncate(1)
-        rt.handlers.truncate(depth)
-        rt.stack[dst] = result
+        let f = rt.stack[window]
+        let kind = rt.class_of(f)
+        if kind == CLASS_FUNCTION {
+            let depth = rt.handlers.len()
+            push_frame(mut rt,window,argc,UNDEFINED,dst)?
+            let result = run_frames(mut rt,1,depth)?
+            rt.realm = frame.realm
+            rt.top = base + rt.funcs[frame.func].regs
+            rt.stack[dst] = result
+        } else if kind == CLASS_NATIVE {
+            let result = native_window(mut rt,f,window+2,argc)?
+            rt.stack[dst] = result
+        } else {
+            let receiver = rt.stack[window+1]
+            let from = window.to_u64()+2
+            let args = rt.stack.slice(from,from+argc.to_u64())
+            if kind != CLASS_HOST_ALL && !rt.is_callable(f) { fail rt.type_error("${callee_text(mut rt,false)} is not a function") }
+            let result = rt.call_open(f,receiver,args)?
+            rt.stack[dst] = result
+        }
+    } else if op == ARG {
+        rt.stack[dst] = if b < frame.argc { rt.stack[frame.args+b] } else { UNDEFINED }
+    } else if op == CLOSURE {
+        let env = rt.stack[base+1]
+        rt.stack[dst] = closure(mut rt,b,env)
+    } else if op == JNULL || op == JDEF {
+        let v = rt.stack[dst]
+        if if op == JNULL { v.is_nullish() } else { !v.is_undefined() } {
+            if b < d.next { charge_base(mut rt)? }
+            rt.frames[0].pc = b
+        }
     } else {
         rt.frames[0].pc = pc
         return run_frames(mut rt,0,0)?
