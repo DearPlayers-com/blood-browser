@@ -3,8 +3,8 @@
 namespace net
 
 priv const H2_STREAMS: u64 = 100
-priv const H2_WINDOW: u32 = 6_291_456
-priv const H2_CONN_WINDOW: u32 = 15_728_640
+priv const H2_WINDOW: u32 = 65_536
+priv const H2_CONN_WINDOW: u32 = 1_048_576_000
 
 /// The connection can carry requests.
 pub fn Io.conn_ready(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
@@ -144,7 +144,6 @@ priv fn Io.h1_send(mut io: Io, ci: u32, j: u32) needs { std.sys.Net, std.sys.Pol
     if io.conns[c].via == .Plain { m.push_str("http://${url_authority(io.jobs[ji].url)}") }
     m.push_str(url_target(io.jobs[ji].url))
     m.push_str(" HTTP/1.1\r\nHost: ${url_authority(io.jobs[ji].url)}\r\n")
-    if !has_header(headers, "connection") { m.push_str("Connection: keep-alive\r\n") }
     if io.conns[c].via == .Plain && io.config.proxy_to(false) is .Some(p) && (!p.user.is_empty() || !p.password.is_empty()) {
         m.push_str("Proxy-Authorization: ${basic_auth(p.user, p.password)}\r\n")
     }
@@ -175,8 +174,8 @@ priv fn Io.h2_send(mut io: Io, ci: u32, j: u32) -> bool needs { std.sys.Net, std
     let ji = j.to_u64()
     let fields: Vec<http.H2Field> = [
         http.H2Field.new(":method", if io.jobs[ji].preflight { "OPTIONS" } else { io.jobs[ji].method.clone() })
-        http.H2Field.new(":authority", url_authority(io.jobs[ji].url))
         http.H2Field.new(":scheme", io.jobs[ji].url.scheme)
+        http.H2Field.new(":authority", url_authority(io.jobs[ji].url))
         http.H2Field.new(":path", url_target(io.jobs[ji].url))
     ]
     let headers = io.job_headers(ji, true)

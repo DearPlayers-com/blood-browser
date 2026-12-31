@@ -103,64 +103,64 @@ priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
     out.push_byte(32)
     out.push_bytes(c.session_id)
     let suites = open(mut out, 2)
-    for i in 0u64..SUITES.len {
-        let s = SUITES[i]
-        if if s.v13 { with13 } else { with12 } { out.push_u16_be(s.code) }
+    if with12 && with13 {
+        for code in OFFERED_SUITES { out.push_u16_be(code) }
+    } else {
+        for i in 0u64..SUITES.len {
+            let s = SUITES[i]
+            if if s.v13 { with13 } else { with12 } { out.push_u16_be(s.code) }
+        }
     }
     shut(mut out, suites, 2)
     out.push_byte(1)
     out.push_byte(0)
     let exts = open(mut out, 2)
-    if c.name is .Dns { name } {
-        let e = open_ext(mut out, EXT_SERVER_NAME)
-        let list = open(mut out, 2)
-        out.push_byte(0)
-        let one = open(mut out, 2)
-        out.push_str(name)
-        shut(mut out, one, 2)
-        shut(mut out, list, 2)
-        shut(mut out, e, 2)
-    }
-    if with12 {
-        out.push_u32_be(0x00170000)
-        // An empty renegotiation_info: this is a first handshake (RFC 5746 3.4).
-        out.push_bytes([0xff, 0x01, 0, 1, 0])
-        out.push_bytes([0, 11, 0, 2, 1, 0])
-        let e = open_ext(mut out, EXT_TICKET)
-        if c.offer is .Some(t) && !t.v13 { out.push_bytes(t.ticket.view_of()) }
-        shut(mut out, e, 2)
-    }
-    let groups = open_ext(mut out, EXT_GROUPS)
-    out.push_u16_be((2 * GROUPS.len).to_u16())
-    for g in GROUPS { out.push_u16_be(g) }
-    shut(mut out, groups, 2)
-    let sigs = open_ext(mut out, EXT_SIGNATURES)
-    out.push_u16_be((2 * SIGNATURES.len).to_u16())
-    for s in SIGNATURES { out.push_u16_be(s) }
-    shut(mut out, sigs, 2)
-    if c.offered.len() > 0 {
-        let e = open_ext(mut out, EXT_ALPN)
-        let list = open(mut out, 2)
-        for p in c.offered {
-            out.push_byte(p.len().to_u8())
-            out.push_str(p)
-        }
-        shut(mut out, list, 2)
-        shut(mut out, e, 2)
-    }
     let binder: u64 = 0
-    if with13 {
+    if with12 && with13 {
+        // Match the production Ladybird/voidsurf ClientHello extension order and values.
+        out.push_bytes([0xff, 0x01, 0, 1, 0])
+        if c.name is .Dns { name } {
+            let e = open_ext(mut out, EXT_SERVER_NAME)
+            let list = open(mut out, 2)
+            out.push_byte(0)
+            let one = open(mut out, 2)
+            out.push_str(name)
+            shut(mut out, one, 2)
+            shut(mut out, list, 2)
+            shut(mut out, e, 2)
+        }
+        out.push_bytes([0, 11, 0, 4, 3, 0, 1, 2])
+        let groups = open_ext(mut out, EXT_GROUPS)
+        out.push_u16_be((2 * OFFERED_GROUPS.len).to_u16())
+        for g in OFFERED_GROUPS { out.push_u16_be(g) }
+        shut(mut out, groups, 2)
+        if c.offered.len() > 0 {
+            let e = open_ext(mut out, EXT_ALPN)
+            let list = open(mut out, 2)
+            for p in c.offered {
+                out.push_byte(p.len().to_u8())
+                out.push_str(p)
+            }
+            shut(mut out, list, 2)
+            shut(mut out, e, 2)
+        }
+        out.push_bytes([0, 22, 0, 0])
+        out.push_bytes([0, 23, 0, 0])
+        out.push_bytes([0, 49, 0, 0])
+        let sigs = open_ext(mut out, EXT_SIGNATURES)
+        out.push_u16_be((2 * SIGNATURES.len).to_u16())
+        for s in SIGNATURES { out.push_u16_be(s) }
+        shut(mut out, sigs, 2)
+        out.push_bytes([0, 43, 0, 5, 4, 3, 4, 3, 3])
+        out.push_bytes([0, 45, 0, 2, 1, 1])
         let e = open_ext(mut out, EXT_KEY_SHARE)
         let list = open(mut out, 2)
-        out.push_u16_be(c.group)
+        out.push_u16_be(G_X25519)
         let one = open(mut out, 2)
-        push_share(c.seed, c.group, mut out)
+        push_share(c.seed, G_X25519, mut out)
         shut(mut out, one, 2)
         shut(mut out, list, 2)
         shut(mut out, e, 2)
-        // psk_dhe_ke alone: a resumed connection still gets fresh keys.
-        out.push_bytes([0, 45, 0, 2, 1, 1])
-        if with12 { out.push_bytes([0, 43, 0, 5, 4, 3, 4, 3, 3]) } else { out.push_bytes([0, 43, 0, 3, 2, 3, 4]) }
         if cookie.len > 0 {
             let e = open_ext(mut out, EXT_COOKIE)
             let one = open(mut out, 2)
@@ -168,7 +168,6 @@ priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
             shut(mut out, one, 2)
             shut(mut out, e, 2)
         }
-        // pre_shared_key comes last (RFC 8446 4.2.11).
         if c.offer is .Some(t) && t.v13 {
             let n = SUITES[t.suite].hash.len()
             let e = open_ext(mut out, EXT_PRE_SHARED_KEY)
@@ -184,6 +183,78 @@ priv fn write_hello(mut c: Conn, cookie: [u8], mut wire: std.bytes.Bytes) {
             for _ in 0..n { out.push_byte(0) }
             shut(mut out, e, 2)
             binder = n
+        }
+    } else {
+        if c.name is .Dns { name } {
+            let e = open_ext(mut out, EXT_SERVER_NAME)
+            let list = open(mut out, 2)
+            out.push_byte(0)
+            let one = open(mut out, 2)
+            out.push_str(name)
+            shut(mut out, one, 2)
+            shut(mut out, list, 2)
+            shut(mut out, e, 2)
+        }
+        if with12 {
+            out.push_u32_be(0x00170000)
+            out.push_bytes([0xff, 0x01, 0, 1, 0])
+            out.push_bytes([0, 11, 0, 2, 1, 0])
+            let e = open_ext(mut out, EXT_TICKET)
+            if c.offer is .Some(t) && !t.v13 { out.push_bytes(t.ticket.view_of()) }
+            shut(mut out, e, 2)
+        }
+        let groups = open_ext(mut out, EXT_GROUPS)
+        out.push_u16_be((2 * GROUPS.len).to_u16())
+        for g in GROUPS { out.push_u16_be(g) }
+        shut(mut out, groups, 2)
+        let sigs = open_ext(mut out, EXT_SIGNATURES)
+        out.push_u16_be((2 * SIGNATURES.len).to_u16())
+        for s in SIGNATURES { out.push_u16_be(s) }
+        shut(mut out, sigs, 2)
+        if c.offered.len() > 0 {
+            let e = open_ext(mut out, EXT_ALPN)
+            let list = open(mut out, 2)
+            for p in c.offered {
+                out.push_byte(p.len().to_u8())
+                out.push_str(p)
+            }
+            shut(mut out, list, 2)
+            shut(mut out, e, 2)
+        }
+        if with13 {
+            let e = open_ext(mut out, EXT_KEY_SHARE)
+            let list = open(mut out, 2)
+            out.push_u16_be(c.group)
+            let one = open(mut out, 2)
+            push_share(c.seed, c.group, mut out)
+            shut(mut out, one, 2)
+            shut(mut out, list, 2)
+            shut(mut out, e, 2)
+            out.push_bytes([0, 45, 0, 2, 1, 1])
+            if with12 { out.push_bytes([0, 43, 0, 5, 4, 3, 4, 3, 3]) } else { out.push_bytes([0, 43, 0, 3, 2, 3, 4]) }
+            if cookie.len > 0 {
+                let e = open_ext(mut out, EXT_COOKIE)
+                let one = open(mut out, 2)
+                out.push_bytes(cookie)
+                shut(mut out, one, 2)
+                shut(mut out, e, 2)
+            }
+            if c.offer is .Some(t) && t.v13 {
+                let n = SUITES[t.suite].hash.len()
+                let e = open_ext(mut out, EXT_PRE_SHARED_KEY)
+                let list = open(mut out, 2)
+                let one = open(mut out, 2)
+                out.push_bytes(t.ticket.view_of())
+                shut(mut out, one, 2)
+                let age = ((c.now - t.issued).to_u64().wrapping_mul(1000)).to_u32()
+                out.push_u32_be(age.wrapping_add(t.age_add))
+                shut(mut out, list, 2)
+                out.push_u16_be((n + 1).to_u16())
+                out.push_byte(n.to_u8())
+                for _ in 0..n { out.push_byte(0) }
+                shut(mut out, e, 2)
+                binder = n
+            }
         }
     }
     shut(mut out, exts, 2)

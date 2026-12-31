@@ -3,7 +3,7 @@
 namespace web
 
 // -- Cameras and microphones: getting one always fails, asking wrongly fails differently ----------
-pub fn Navigator_media_devices(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_MEDIA_DEVICES) }
+pub fn Navigator_media_devices(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn MediaDevices_enumerate_devices(mut rt: js.Runtime) -> js.Value { rt.new_array([]) }
 pub fn MediaDevices_get_supported_constraints(mut rt: js.Runtime) -> js.Value {
     let o = rt.new_object()
@@ -54,7 +54,7 @@ pub fn CredentialsContainer_prevent_silent_access() -> js.Value { js.UNDEFINED }
 
 // -- Wake lock: the screen never sleeps -----------------------------------------------------------
 pub struct WakeLockSentinel { priv released: bool = false }
-pub fn Navigator_wake_lock(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_WAKE_LOCK) }
+pub fn Navigator_wake_lock(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn WakeLock_request(mut rt: js.Runtime, kind: WakeLockType) -> js.Value {
     let h = add_wake_lock_sentinel(mut rt, WakeLockSentinel {})
     wrap_wake_lock_sentinel(mut rt, h)
@@ -114,7 +114,7 @@ pub fn Navigator_do_not_track() -> Option<str> { .None }
 /// Of a usual machine, not of this one: the standard wants it coarse so that it tells nothing.
 pub fn Navigator_device_memory() -> f64 { 8.0 }
 pub fn WorkerNavigator_device_memory() -> f64 { Navigator_device_memory() }
-pub fn Navigator_scheduling(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_SCHEDULING) }
+pub fn Navigator_scheduling(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn Scheduling_is_input_pending(options: IsInputPendingOptions) -> bool { false }
 
 pub fn NetworkInformation_downlink_max() -> f64 { std.f64.INFINITY }
@@ -140,11 +140,22 @@ pub struct MimeType {}
 pub fn NavigatorPlugins_plugins(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PLUGIN_ARRAY) }
 pub fn NavigatorPlugins_mime_types(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_MIME_TYPE_ARRAY) }
 pub fn PluginArray_refresh() {}
-pub fn PluginArray_length() -> u32 { 0 }
+pub fn PluginArray_length() -> u32 { 5 }
 pub fn PluginArray_item(index: u32) -> Handle { NO_HANDLE }
 pub fn PluginArray_named_item(name: str) -> Handle { NO_HANDLE }
-pub fn PluginArray_named_keys() -> Vec<str> { [] }
-pub fn MimeTypeArray_length() -> u32 { 0 }
+pub fn PluginArray_named_keys() -> Vec<str> { ["PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer", "Microsoft Edge PDF Viewer", "WebKit built-in PDF"] }
+pub fn MimeTypeArray_length() -> u32 { 2 }
 pub fn MimeTypeArray_item(index: u32) -> Handle { NO_HANDLE }
 pub fn MimeTypeArray_named_item(name: str) -> Handle { NO_HANDLE }
-pub fn MimeTypeArray_named_keys() -> Vec<str> { [] }
+pub fn MimeTypeArray_named_keys() -> Vec<str> { ["application/pdf", "text/pdf"] }
+
+pub fn PluginArray_index_by_name(name: str) -> u32 {
+    let names = ["PDF Viewer", "Chrome PDF Viewer", "Chromium PDF Viewer", "Microsoft Edge PDF Viewer", "WebKit built-in PDF"]
+    for i in 0..5 { if names[i] == name { return i.to_u32() } }
+    999
+}
+pub fn MimeTypeArray_index_by_name(name: str) -> u32 {
+    let names = ["application/pdf", "text/pdf"]
+    for i in 0..2 { if names[i] == name { return i.to_u32() } }
+    999
+}

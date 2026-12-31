@@ -18,7 +18,7 @@ priv struct LockEntry {
 }
 pub struct LockQueue { priv next: u32 = 0, priv client: str = "", priv entries: Vec<LockEntry> = [] }
 
-pub fn NavigatorLocks_locks(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_LOCK_MANAGER) }
+pub fn NavigatorLocks_locks(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn Lock_name(rt: js.Runtime, this: Handle) -> str { rt.host.slots.lock.at[this.ix].name.clone() }
 pub fn Lock_mode(rt: js.Runtime, this: Handle) -> LockMode { rt.host.slots.lock.at[this.ix].mode }
 

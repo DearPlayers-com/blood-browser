@@ -6,12 +6,41 @@ priv const GL_EXTS: [str;17] = [
     "OES_texture_half_float","OES_texture_half_float_linear","WEBGL_color_buffer_float","WEBGL_depth_texture","EXT_blend_minmax","EXT_frag_depth"
     "OES_texture_float_linear","EXT_color_buffer_half_float","EXT_float_blend","EXT_color_buffer_float"
 ]
-/// Whether a context of this version has the extension.
+priv const GL_EXTS_W1: [str;36] = [
+    "ANGLE_instanced_arrays", "EXT_blend_minmax", "EXT_frag_depth", "EXT_shader_texture_lod",
+    "EXT_texture_filter_anisotropic", "OES_element_index_uint", "OES_standard_derivatives", "OES_texture_float",
+    "OES_texture_float_linear", "OES_texture_half_float", "OES_texture_half_float_linear", "OES_vertex_array_object",
+    "WEBGL_compressed_texture_s3tc", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders", "WEBGL_draw_buffers",
+    "WEBGL_lose_context", "EXT_clip_control", "EXT_color_buffer_half_float", "EXT_depth_clamp",
+    "EXT_disjoint_timer_query", "EXT_float_blend", "EXT_polygon_offset_clamp", "EXT_sRGB",
+    "EXT_texture_compression_bptc", "EXT_texture_compression_rgtc", "EXT_texture_mirror_clamp_to_edge", "KHR_parallel_shader_compile",
+    "OES_fbo_render_mipmap", "WEBGL_blend_func_extended", "WEBGL_compressed_texture_etc", "WEBGL_compressed_texture_etc1",
+    "WEBGL_compressed_texture_pvrtc", "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_multi_draw", "WEBGL_polygon_mode"
+]
+priv const GL_EXTS_W2: [str;29] = [
+    "EXT_clip_control", "EXT_color_buffer_float", "EXT_color_buffer_half_float", "EXT_conservative_depth",
+    "EXT_depth_clamp", "EXT_disjoint_timer_query_webgl2", "EXT_float_blend", "EXT_polygon_offset_clamp",
+    "EXT_render_snorm", "EXT_texture_compression_bptc", "EXT_texture_compression_rgtc", "EXT_texture_filter_anisotropic",
+    "EXT_texture_mirror_clamp_to_edge", "EXT_texture_norm16", "KHR_parallel_shader_compile", "NV_shader_noperspective_interpolation",
+    "OES_draw_buffers_indexed", "OES_sample_variables", "OES_shader_multisample_interpolation", "OES_texture_float_linear",
+    "OVR_multiview2", "WEBGL_blend_func_extended", "WEBGL_clip_cull_distance", "WEBGL_compressed_texture_etc1",
+    "WEBGL_compressed_texture_s3tc", "WEBGL_compressed_texture_s3tc_srgb", "WEBGL_debug_renderer_info", "WEBGL_debug_shaders",
+    "WEBGL_lose_context"
+]
+priv fn gl_ext_idx(name: str, two: bool) -> u32 {
+    if two {
+        for i in 0..GL_EXTS_W2.len() { if std.text.eq_ignore_ascii_case(GL_EXTS_W2[i],name) { return i.to_u32() } }
+    } else {
+        for i in 0..GL_EXTS_W1.len() { if std.text.eq_ignore_ascii_case(GL_EXTS_W1[i],name) { return i.to_u32() } }
+    }
+    0xffffffff
+}
 priv fn gl_has(j: u64, two: bool) -> bool { j < 2 || (j >= 13 && j < 16) || (if two { j == 16 } else { j < 13 }) }
 priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js.Value {
+    let two = gl_of(rt,r).state.settings.two
+    if gl_ext_idx(name,two) == 0xffffffff { return js.NULL }
     for j in 0..GL_EXTS.len() {
         if !std.text.eq_ignore_ascii_case(GL_EXTS[j],name) { continue }
-        if !gl_has(j,gl_of(rt,r).state.settings.two) { return js.NULL }
         let key = gl_key(255,j.to_u32())
         if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
         if j == 2 { let _ = gl_run(mut rt,r,"indices32",webgl.Args {}) }
@@ -44,7 +73,13 @@ priv fn gl_extension(mut rt: js.Runtime, r: Ref, ctx: js.Value, name: str) -> js
         gl_remember(mut rt,r,key,v)
         return v
     }
-    js.NULL
+    let idx = gl_ext_idx(name,two)
+    let key = gl_key(255, 300 + idx)
+    if gl_of(rt,r).objects.lookup(key) is .Some(v) { return v }
+    let v = rt.new_object_with(rt.proto(js.P_OBJECT),GL_EXTENSION,1)
+    rt.set_hidden(v,0,ctx)
+    gl_remember(mut rt,r,key,v)
+    v
 }
 priv fn gl_kind(name: str, i: u32) -> u32 {
     if name == "bindTransformFeedback" { return if i == 1 { webgl.FEEDBACK } else { 0 } }
@@ -148,9 +183,10 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if name == "getContextAttributes" { return gl_report(mut rt,settings) }
     if name == "getSupportedExtensions" {
         let exts: Vec<js.Value> = []
-        for j in 0..GL_EXTS.len() {
-            if !gl_has(j,settings.two) { continue }
-            exts.push(rt.str(GL_EXTS[j]))
+        if settings.two {
+            for j in 0..GL_EXTS_W2.len() { exts.push(rt.str(GL_EXTS_W2[j])) }
+        } else {
+            for j in 0..GL_EXTS_W1.len() { exts.push(rt.str(GL_EXTS_W1[j])) }
         }
         return rt.new_array(exts)
     }

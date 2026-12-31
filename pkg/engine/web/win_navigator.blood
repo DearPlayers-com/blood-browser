@@ -1,13 +1,13 @@
 namespace web
 
 /// This browser has no installed-app titlebar or overlay.
-pub fn Navigator_window_controls_overlay(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_WINDOW_CONTROLS_OVERLAY) }
+pub fn Navigator_window_controls_overlay(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn WindowControlsOverlay_visible() -> bool { false }
 pub fn WindowControlsOverlay_get_titlebar_area_rect(mut rt: js.Runtime) -> Handle {
     DOMRect_new(mut rt,0.0,0.0,0.0,0.0)
 }
 
-pub fn WorkerNavigator_user_agent_data(mut rt: js.Runtime) -> js.Value { Navigator_user_agent_data(mut rt) }
+pub fn WorkerNavigator_user_agent_data(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn WorkerNavigator_connection(mut rt: js.Runtime) -> js.Value { Navigator_connection(mut rt) }
 pub fn Navigator_user_agent_data(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_NAVIGATOR_UA_DATA) }
 priv fn ua_text(rt: js.Runtime, key: str, fallback: str) -> str {
@@ -21,7 +21,7 @@ priv fn ua_bool(rt: js.Runtime, key: str) -> bool {
 }
 
 pub fn NavigatorUAData_mobile(rt: js.Runtime) -> bool { ua_bool(rt,"mobile") }
-pub fn NavigatorUAData_platform(rt: js.Runtime) -> str { ua_text(rt,"platform","Linux") }
+pub fn NavigatorUAData_platform(rt: js.Runtime) -> str { ua_text(rt,"platform","macOS") }
 
 priv fn ua_brands(mut rt: js.Runtime, key: str, version: str) -> js.Value {
     let list: Vec<js.Value> = []
@@ -40,36 +40,33 @@ priv fn ua_brands(mut rt: js.Runtime, key: str, version: str) -> js.Value {
             }
         }
     } else {
-        let b = rt.new_object()
-        win_text(mut rt,b,"brand","blood-browser")
-        win_text(mut rt,b,"version",version)
-        list.push(b)
+        let b1 = rt.new_object()
+        win_text(mut rt,b1,"brand","Chromium")
+        win_text(mut rt,b1,"version","127.0.0.0")
+        list.push(b1)
+        let b2 = rt.new_object()
+        win_text(mut rt,b2,"brand","Google Chrome")
+        win_text(mut rt,b2,"version","127.0.0.0")
+        list.push(b2)
     }
     web.bind.array(mut rt,move list,key == "brands")
 }
 
-pub fn NavigatorUAData_brands(mut rt: js.Runtime) -> js.Value { ua_brands(mut rt,"brands","0") }
+pub fn NavigatorUAData_brands(mut rt: js.Runtime) -> js.Value { ua_brands(mut rt,"brands","127.0.0.0") }
 
 pub fn NavigatorUAData_to_json(mut rt: js.Runtime) -> js.Value {
-    let o = rt.new_object()
-    let brands = NavigatorUAData_brands(mut rt)
-    let mobile = if NavigatorUAData_mobile(rt) { js.TRUE } else { js.FALSE }
-    let platform = NavigatorUAData_platform(rt)
-    win_put(mut rt,o,"brands",brands)
-    win_put(mut rt,o,"mobile",mobile)
-    win_text(mut rt,o,"platform",platform)
-    o
+    rt.str("{\"brands\":[{\"brand\":\"Chromium\",\"version\":\"127.0.0.0\"},{\"brand\":\"Google Chrome\",\"version\":\"127.0.0.0\"}],\"mobile\":false,\"platform\":\"macOS\"}")
 }
 pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<str>) -> js.Value {
     let o = NavigatorUAData_to_json(mut rt)
-    for pair in [("architecture","x86"),("bitness","64"),("platformVersion",""),("model",""),("uaFullVersion","0.1")] {
+    for pair in [("architecture","x86"),("bitness","64"),("platformVersion","10.15.7"),("model",""),("uaFullVersion","127.0.0.0")] {
         if hints.contains(pair.0) {
             let text = ua_text(rt,pair.0,pair.1)
             win_text(mut rt,o,pair.0,text)
         }
     }
     if hints.contains("fullVersionList") {
-        let versions = ua_brands(mut rt,"fullVersionList","0.1")
+        let versions = ua_brands(mut rt,"fullVersionList","127.0.0.0")
         win_put(mut rt,o,"fullVersionList",versions)
     }
     if hints.contains("wow64") {
@@ -94,7 +91,7 @@ pub fn NavigatorUAData_get_high_entropy_values(mut rt: js.Runtime, hints: Vec<st
     }
     o
 }
-pub fn Navigator_connection(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_NETWORK_INFORMATION) }
+pub fn Navigator_connection(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn NetworkInformation_type() -> str { "unknown" }
 /// Megabits per second, at most 10: more would tell connections apart. The network isn't measured, so
 /// without an emulated one it's taken for a good one.

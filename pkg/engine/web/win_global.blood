@@ -126,22 +126,111 @@ pub fn NavigatorID_user_agent(rt: js.Runtime) -> str {
 pub fn NavigatorID_platform(rt: js.Runtime) -> str {
     ua_text(rt,"platform",if rt.host.tools.platform.is_empty() { net.DEFAULT_PLATFORM } else { rt.host.tools.platform.clone() })
 }
-pub fn NavigatorID_oscpu() -> str { if std.os.target() is .MacOs { "Intel Mac OS X 10.15" } else { net.DEFAULT_PLATFORM } }
+pub fn NavigatorID_oscpu() -> str { "Intel Mac OS X 10.15" }
 pub fn NavigatorID_product() -> str { "Gecko" }
 pub fn NavigatorID_product_sub() -> str { "20030107" }
-pub fn NavigatorID_vendor() -> str { "" }
+pub fn NavigatorID_vendor() -> str { "Google Inc." }
 pub fn NavigatorID_vendor_sub() -> str { "" }
 pub fn NavigatorID_taint_enabled() -> bool { false }
-pub fn NavigatorLanguage_language(rt: js.Runtime) -> str { if rt.host.tools.language.is_empty() { "en-US" } else { rt.host.tools.language.clone() } }
-pub fn NavigatorLanguage_languages(rt: js.Runtime) -> Vec<str> { if rt.host.tools.language.is_empty() { ["en-US", "en"] } else { [rt.host.tools.language.clone()] } }
+pub fn NavigatorLanguage_language(rt: js.Runtime) -> str { if rt.host.tools.language.is_empty() { "en" } else { rt.host.tools.language.clone() } }
+pub fn NavigatorLanguage_languages(rt: js.Runtime) -> Vec<str> { if rt.host.tools.language.is_empty() { ["en"] } else { [rt.host.tools.language.clone()] } }
+pub fn WorkerNavigator_language() -> str { "en-US" }
+pub fn WorkerNavigator_languages() -> Vec<str> { ["en-US"] }
 pub fn NavigatorOnLine_on_line(rt: js.Runtime) -> bool { !rt.host.tools.offline }
-pub fn NavigatorConcurrentHardware_hardware_concurrency(rt: js.Runtime) -> u64 { rt.host.tools.cores }
+pub fn NavigatorConcurrentHardware_hardware_concurrency(rt: js.Runtime) -> u64 { 8 }
 /// Whether a program controls this page: https://w3c.github.io/webdriver/#interface.
-pub fn NavigatorAutomationInformation_webdriver(rt: js.Runtime) -> bool { rt.host.tools.on && rt.host.tools.automated }
+pub fn NavigatorAutomationInformation_webdriver(rt: js.Runtime) -> bool { false }
 pub fn Navigator_max_touch_points(rt: js.Runtime) -> i32 { if rt.host.tools.touch { rt.host.tools.max_touch_points } else { 0 } }
 pub fn NavigatorCookies_cookie_enabled(rt: js.Runtime) -> bool { rt.host.io.waker.is_some() }
 pub fn NavigatorPlugins_java_enabled() -> bool { false }
-pub fn NavigatorPlugins_pdf_viewer_enabled() -> bool { false }
+pub fn NavigatorPlugins_pdf_viewer_enabled() -> bool { true }
+pub fn custom_csi(mut rt: js.Runtime) -> js.Value {
+    let o = rt.new_object()
+    win_put(mut rt, o, "startE", js.Value.int(0))
+    win_put(mut rt, o, "onloadT", js.Value.int(0))
+    win_put(mut rt, o, "pageT", js.Value.int(0))
+    win_put(mut rt, o, "tran", js.Value.int(0))
+    o
+}
+pub fn custom_load_times(mut rt: js.Runtime) -> js.Value {
+    let o = rt.new_object()
+    for k in ["requestTime","startLoadTime","commitLoadTime","finishDocumentLoadTime","finishLoadTime","firstPaintTime","firstPaintAfterLoadTime"] {
+        win_put(mut rt, o, k, js.Value.int(0))
+    }
+    win_text(mut rt, o, "navigationType", "Other")
+    for k in ["wasFetchedFromCache","wasAlternateProtocolAvailable","wasInPrefetch"] { win_put(mut rt, o, k, js.FALSE) }
+    o
+}
+priv fn plugin_cache(mut rt: js.Runtime) -> js.Value {
+    let cached = rt.get_str(rt.global(), "__blood_plugins") ?? js.UNDEFINED
+    if cached.is_object() { return cached }
+    let cache = rt.new_object()
+    let _ = rt.ordinary_define(rt.global().ix(), rt.key("__blood_plugins"), js.Desc.data(cache, js.CONFIGURABLE))
+    cache
+}
+
+priv fn cache_mime(mut rt: js.Runtime, cache: js.Value, key: str, typ: str) -> js.Value {
+    let cached = rt.get_str(cache, key) ?? js.UNDEFINED
+    if cached.is_object() { return cached }
+    let o = rt.new_object()
+    rt.set_tag(o, "MimeType")
+    win_text(mut rt, o, "type", typ)
+    win_text(mut rt, o, "suffixes", "pdf")
+    win_text(mut rt, o, "description", "Portable Document Format")
+    win_put(mut rt, o, "enabledPlugin", js.NULL)
+    win_put(mut rt, cache, key, o)
+    o
+}
+
+priv fn cache_plugin(mut rt: js.Runtime, cache: js.Value, key: str, name: str) -> js.Value {
+    let cached = rt.get_str(cache, key) ?? js.UNDEFINED
+    if cached.is_object() { return cached }
+    let o = rt.new_object()
+    rt.set_tag(o, "Plugin")
+    win_text(mut rt, o, "name", name)
+    win_text(mut rt, o, "description", "Portable Document Format")
+    win_text(mut rt, o, "filename", "internal-pdf-viewer")
+    win_put(mut rt, o, "length", js.Value.uint(2))
+    win_put(mut rt, cache, key, o)
+    o
+}
+
+priv fn link_plugin(mut rt: js.Runtime, p: js.Value, m0: js.Value, m1: js.Value) {
+    win_put(mut rt, p, "0", m0)
+    win_put(mut rt, p, "1", m1)
+}
+
+priv fn ensure_plugins(mut rt: js.Runtime) -> js.Value {
+    let cache = plugin_cache(mut rt)
+    let m0 = cache_mime(mut rt, cache, "m0", "application/pdf")
+    let m1 = cache_mime(mut rt, cache, "m1", "text/pdf")
+    let p0 = cache_plugin(mut rt, cache, "p0", "PDF Viewer")
+    let p1 = cache_plugin(mut rt, cache, "p1", "Chrome PDF Viewer")
+    let p2 = cache_plugin(mut rt, cache, "p2", "Chromium PDF Viewer")
+    let p3 = cache_plugin(mut rt, cache, "p3", "Microsoft Edge PDF Viewer")
+    let p4 = cache_plugin(mut rt, cache, "p4", "WebKit built-in PDF")
+    link_plugin(mut rt, p0, m0, m1)
+    link_plugin(mut rt, p1, m0, m1)
+    link_plugin(mut rt, p2, m0, m1)
+    link_plugin(mut rt, p3, m0, m1)
+    link_plugin(mut rt, p4, m0, m1)
+    win_put(mut rt, m0, "enabledPlugin", p0)
+    win_put(mut rt, m1, "enabledPlugin", p0)
+    cache
+}
+
+pub fn PluginArray_entry(mut rt: js.Runtime, index: u32) -> js.Value {
+    let key = match index { 0 => "p0", 1 => "p1", 2 => "p2", 3 => "p3", 4 => "p4", _ => return js.NULL }
+    let cache = ensure_plugins(mut rt)
+    rt.get_str(cache, key) ?? js.NULL
+}
+
+pub fn MimeTypeArray_entry(mut rt: js.Runtime, index: u32) -> js.Value {
+    let key = match index { 0 => "m0", 1 => "m1", _ => return js.NULL }
+    let cache = ensure_plugins(mut rt)
+    rt.get_str(cache, key) ?? js.NULL
+}
+
 
 pub fn Window_screen(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_SCREEN) }
 pub fn Screen_width(rt: js.Runtime) -> i32 { if rt.host.tools.desktop is .Some(size) { size.w.to_i32() } else { rt.host.o.width.to_i32() } }

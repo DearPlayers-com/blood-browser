@@ -42,7 +42,7 @@ pub fn MediaMetadata_set_artwork(mut rt: js.Runtime, this: Handle, list: Vec<Med
     rt.host.slots.media_metadata.at[this.ix].artwork = v
 }
 
-pub fn Navigator_media_session(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_MEDIA_SESSION) }
+pub fn Navigator_media_session(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn MediaSession_metadata(rt: js.Runtime) -> js.Value {
     if rt.host.platform.realm.now_playing is .Some(r) { rt.rooted(r) } else { js.NULL }
 }

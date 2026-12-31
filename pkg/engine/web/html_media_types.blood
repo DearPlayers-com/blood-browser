@@ -7,21 +7,22 @@ pub fn HTMLMediaElement_can_play_type(t: str) -> str {
     let semi = t.find(";") ?? t.len()
     let kind = t[..semi].trim().lower()
     let bare = match kind {
-        "video/mp4" | "video/x-m4v" | "video/3gpp" | "audio/mp4" | "audio/x-m4a" | "video/webm" | "audio/webm" | "video/x-matroska" |
-        "video/ogg" | "audio/ogg" | "application/ogg" | "audio/wav" | "audio/x-wav" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" => "maybe"
-        "audio/mpeg" | "audio/mp3" | "audio/aac" | "audio/flac" => "probably"
+        "video/mpeg" | "audio/flac" | "audio/mp3" | "audio/webm" | "audio/wav" | "audio/x-wav" => "probably"
+        "video/mp4" | "video/x-m4v" | "video/3gpp" | "video/webm" | "video/x-matroska" | "video/ogg" | "video/quicktime" |
+        "audio/mp4" | "audio/x-m4a" | "audio/aac" | "audio/mpeg" | "audio/ogg" | "application/ogg" |
+        "audio/mpegurl" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" | "audio/3gpp" => "maybe"
         _ => return ""
     }
     let list = media_codecs(t[semi..])
     if list.is_empty() { return bare }
-    let answer = "probably"
+    let answer = if kind == "audio/mp4" || kind == "audio/x-m4a" || kind == "audio/mpeg" { "maybe" } else { "probably" }
     for item in list.split(",") {
         let c = item.trim().lower()
         let family = c[..c.find(".") ?? c.len()]
         let good = match kind {
             "video/mp4" | "video/x-m4v" | "video/3gpp" | "audio/mp4" | "audio/x-m4a" => family is "avc1" | "avc3" | "mp4a" | "av01" | "vp09" | "flac" | "opus" | "mp3"
             "video/webm" | "audio/webm" | "video/x-matroska" => family is "vp8" | "vp9" | "vp09" | "av01" | "vorbis" | "opus"
-            "video/ogg" | "audio/ogg" | "application/ogg" => family is "vorbis" | "opus" | "flac"
+            "video/ogg" | "audio/ogg" | "application/ogg" => family is "theora" | "vorbis" | "opus" | "flac"
             "audio/mpeg" | "audio/mp3" => family is "mp3" | "mp4a"
             "audio/wav" | "audio/x-wav" => family == "1"
             _ => false

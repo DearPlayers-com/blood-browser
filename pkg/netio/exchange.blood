@@ -287,7 +287,6 @@ priv fn Io.sent_headers(io: Io, ji: u64, protocol: str) -> Vec<Header> {
     let sent: Vec<Header> = []
     if protocol != "h2" {
         sent.push(Header { name: "Host", value: url_authority(io.jobs[ji].url) })
-        if !has_header(io.jobs[ji].sent, "connection") { sent.push(Header { name: "Connection", value: "keep-alive" }) }
     }
     for h in io.jobs[ji].sent {
         if protocol == "h2" { sent.push(h.clone()); continue }

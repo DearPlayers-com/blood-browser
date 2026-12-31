@@ -5,6 +5,10 @@ pub fn call_window(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     let a = js.Args { base, argc }
     try {
         match id {
+            4000 => { rt.ret = web.custom_csi(mut rt) }
+            4001 => { rt.ret = web.custom_load_times(mut rt) }
+            4004 | 4005 | 4006 | 4007 | 4008 | 4009 | 4011 => { rt.ret = rt.new_object() }
+            4010 => { rt.ret = js.TRUE }
             // Document.modelContext
             0 => {
                 let this = web.bind.this_node(mut rt, a, web.CLS_DOCUMENT, web.CLS_DOCUMENT_END)?

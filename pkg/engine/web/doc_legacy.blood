@@ -293,7 +293,7 @@ pub fn Range_expand(mut rt: js.Runtime, this: Handle, unit: str) fails { js.Thro
 priv fn word_unit(c: u16) -> bool { c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xc0 && !(c >= 0x2000 && c < 0x2070) && !(c >= 0x3000 && c < 0x3040) }
 
 // -- The window -----------------------------------------------------------------------------------
-pub fn Window_external(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_EXTERNAL) }
+pub fn Window_external(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 pub fn External_add_search_provider() {}
 pub fn External_is_search_provider_installed() {}
 pub fn Window_style_media(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_STYLE_MEDIA) }

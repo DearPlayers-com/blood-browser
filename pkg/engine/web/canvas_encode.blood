@@ -31,6 +31,7 @@ priv fn cv_encode(mut rt: js.Runtime, move src: ImageBitmap, mime: str, quality:
 
 priv fn cv_export(mut rt: js.Runtime, n: base.NodeId, mime: str, quality: js.Value) -> Blob fails { js.Throw } {
     let src = cv_element(rt,n)
+    if !src.bm.px.is_empty() { cv_noise(mut src.bm.px, src.bm.w, src.bm.h, cv_noise_seed(rt)) }
     let q = if quality.is_number() { quality.as_num() } else { -1.0 }
     cv_encode(mut rt,move src,mime,q)?
 }
@@ -69,6 +70,7 @@ pub fn OffscreenCanvas_convert_to_blob(mut rt: js.Runtime, this: Handle, options
     if rt.host.slots.offscreen_canvas.at[this.ix].detached { fail cv_error(mut rt,"InvalidStateError") }
     let src = cv_offscreen(rt,this)
     if src.bm.w == 0 || src.bm.h == 0 { fail cv_error(mut rt,"IndexSizeError") }
+    if !src.bm.px.is_empty() { cv_noise(mut src.bm.px, src.bm.w, src.bm.h, cv_noise_seed(rt)) }
     let blob = cv_encode(mut rt,move src,options.r#type,options.quality ?? -1.0)?
     let obj = cv_wrap_blob(mut rt,move blob)
     if obj.is_null() { fail cv_error(mut rt,"EncodingError") }

@@ -127,6 +127,25 @@ priv fn cv_readback(surface: raster.Canvas, x: i64, y: i64, w: u32, h: u32, mut 
     }
 }
 
+@overflow(wrap)
+priv fn cv_noise(mut bytes: [u8], w: u32, h: u32, seed: u32) {
+    let pixels = std.num.min(bytes.len() / 4, w.to_u64() * h.to_u64())
+    let i: u64 = 0
+    while i < pixels {
+        if (i & 7) == 0 {
+            let hsh = (seed ^ (i.to_u32() * 2654435761u32)) ^ ((i >> 8).to_u32() * 2246822519u32)
+            let delta: i32 = if (hsh & 1) != 0 { 1 } else { -1 }
+            let base = i * 4
+            for k in 0u64..3 {
+                let v = bytes[base + k].to_i32() + delta
+                bytes[base + k] = if v < 0 { 0 } else if v > 255 { 255 } else { v.to_u8() }
+            }
+        }
+        i += 1
+    }
+}
+priv fn cv_noise_seed(rt: js.Runtime) -> u32 { std.hash.crc32(std.bytes.of_str(rt.host.doc.url)) }
+
 pub fn CanvasImageData_get_image_data(mut rt: js.Runtime, this: Ref, sx: i32, sy: i32, sw: i32, sh: i32, options: ImageDataSettings) -> Handle fails { js.Throw } {
     if !cv(rt,this).layers.is_empty() { fail cv_error(mut rt,"InvalidStateError") }
     if cv(rt,this).tainted { fail dom_error(mut rt, "SecurityError", "The canvas has been tainted by cross-origin data.") }
@@ -144,6 +163,8 @@ pub fn CanvasImageData_get_image_data(mut rt: js.Runtime, this: Ref, sx: i32, sy
     } else {
         cv_readback(rt.host.slots.offscreen_canvas_rendering_context2_d.at[this.ix].ctx.surface, x, y, w, h, mut rt.buffers[s.index][s.off..s.off + s.bytes], s.half,from,to)
     }
+    let noise_seed = cv_noise_seed(rt)
+    if !s.half { cv_noise(mut rt.buffers[s.index][s.off..s.off + s.bytes], w, h, noise_seed) }
     data
 }
 

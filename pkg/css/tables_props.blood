@@ -1002,7 +1002,7 @@ pub const PROP_FLAGS: [u8; 420] = [
 ]
 
 pub const PROP_INITIAL: [str; 420] = [
-    "", "ltr", "horizontal-tb", "normal", "\"Times New Roman\"", "0",
+    "", "ltr", "horizontal-tb", "normal", "serif", "0",
     "16px", "400", "100%", "normal", "none", "1",
     "normal", "rgb(0, 0, 0)", "inline", "static", "none", "none",
     "visible", "visible", "content-box", "auto", "auto", "auto",

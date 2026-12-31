@@ -3824,13 +3824,13 @@ priv fn call_html_block_8(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             // WorkerNavigator.language
             2187 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_WORKER_NAVIGATOR, web.CLS_WORKER_NAVIGATOR)?
-                let r = web.NavigatorLanguage_language(rt)
+                let r = web.WorkerNavigator_language()
                 rt.ret = web.bind.text(mut rt, r)
             }
             // WorkerNavigator.languages
             2189 => {
                 let _ = web.bind.this_ref(mut rt, a, web.CLS_WORKER_NAVIGATOR, web.CLS_WORKER_NAVIGATOR)?
-                let r = web.NavigatorLanguage_languages(rt)
+                let r = web.WorkerNavigator_languages()
                 rt.ret = web.gen.from_text_list(mut rt, r)
             }
             // WorkerNavigator.onLine
@@ -8473,8 +8473,7 @@ priv fn html_1923(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "MimeTypeArray.item")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    let r = web.MimeTypeArray_item(x0)
-    rt.ret = web.wrap_mime_type(mut rt, r)
+    rt.ret = web.MimeTypeArray_entry(mut rt, x0)
 }
 
 /// MimeTypeArray.namedItem
@@ -8484,8 +8483,7 @@ priv fn html_1924(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "MimeTypeArray.namedItem")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
-    let r = web.MimeTypeArray_named_item(x0)
-    rt.ret = web.wrap_mime_type(mut rt, r)
+    rt.ret = web.MimeTypeArray_entry(mut rt, web.MimeTypeArray_index_by_name(x0))
 }
 
 /// Navigator.userActivation
@@ -8626,8 +8624,7 @@ priv fn html_2002(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "PluginArray.item")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: u32 = web.bind.to_u32(mut rt, v0)?
-    let r = web.PluginArray_item(x0)
-    rt.ret = web.wrap_plugin(mut rt, r)
+    rt.ret = web.PluginArray_entry(mut rt, x0)
 }
 
 /// PluginArray.namedItem
@@ -8637,8 +8634,7 @@ priv fn html_2003(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     web.bind.need(mut rt, a, 1, "PluginArray.namedItem")?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: str = web.bind.to_text(mut rt, v0)?
-    let r = web.PluginArray_named_item(x0)
-    rt.ret = web.wrap_plugin(mut rt, r)
+    rt.ret = web.PluginArray_entry(mut rt, web.PluginArray_index_by_name(x0))
 }
 
 /// PushManager.supportedContentEncodings

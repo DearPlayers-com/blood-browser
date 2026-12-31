@@ -6,9 +6,5 @@
 /// ones or none. The client hints (`Sec-CH-UA`, `navigator.userAgentData`) say `blood-browser` and nothing else.
 namespace net
 
-pub const DEFAULT_PLATFORM: str = if std.os.target() is .MacOs { "MacIntel" } else { "Linux x86_64" }
-pub const DEFAULT_USER_AGENT: str = if std.os.target() is .MacOs {
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 blood-browser/0.1"
-} else {
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 blood-browser/0.1"
-}
+pub const DEFAULT_PLATFORM: str = "MacIntel"
+pub const DEFAULT_USER_AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6.1 Safari/605.1.15"

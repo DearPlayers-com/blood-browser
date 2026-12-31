@@ -13,7 +13,7 @@ pub struct SpeechSynthesisUtterance {
 }
 pub fn SpeechSynthesisUtterance.trace(u: SpeechSynthesisUtterance, mut m: Trace) { m.value(u.voice) }
 
-pub fn Window_speech_synthesis(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_SPEECH_SYNTHESIS) }
+pub fn Window_speech_synthesis(mut rt: js.Runtime) -> js.Value { js.UNDEFINED }
 
 pub fn SpeechSynthesis_pending() -> bool { false }
 pub fn SpeechSynthesis_speaking(rt: js.Runtime) -> bool { !rt.host.platform.realm.speech.is_empty() }

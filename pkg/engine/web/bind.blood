@@ -23,6 +23,7 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         let flags = IFACES[i].flags
         if flags & mask == 0 || flags & VISIBLE == 0 || insecure && flags & SECURE != 0 { continue }
         let name = IFACES[i].name
+        if name == "BatteryManager" || name == "IdleDetector" || name == "Notification" || name == "ReportingObserver" || name == "SpeechSynthesisUtterance" || name == "CSSCounterStyleRule" { continue }
         if i == CLS_MODEL_CONTEXT && !rt.host.platform.model_context { continue }
         let key = rt.key(name)
         // Without names: there are over a thousand of these on every page, gone at the first use.
@@ -47,6 +48,24 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
         install_window_names(mut rt, p)
         rt.change_proto(g.ix(), p.ix())
         web.bind.members(mut rt, CLS_WINDOW, g, js.UNDEFINED, true)
+        // ANTI-DETECTION: match the dummy chrome object voidsurf exposes on Window.
+        let chrome = rt.new_object()
+        let app = rt.new_object()
+        let runtime = rt.new_object()
+        win_put(mut rt, chrome, "app", app)
+        win_put(mut rt, chrome, "runtime", runtime)
+        let m26 = rt.host.bindings.modules[26]
+        win_put(mut rt, chrome, "csi", rt.new_native(m26, 4000, "csi", 0))
+        win_put(mut rt, chrome, "loadTimes", rt.new_native(m26, 4001, "loadTimes", 0))
+        rt.define_global("chrome", chrome)
+        // ANTI-DETECTION: APIs present in Ladybird/voidsurf but not native in Blood.
+        for pair in [(4004u32, "AudioContext"), (4005u32, "BaseAudioContext"), (4006u32, "MediaSource"), (4007u32, "ManagedMediaSource"), (4008u32, "SourceBuffer"), (4009u32, "RTCPeerConnection"), (4011u32, "WebGLObject")] {
+            let ctor = rt.new_ctor(m26, pair.0, pair.1, 0, rt.proto(js.P_OBJECT))
+            if pair.1 == "MediaSource" || pair.1 == "ManagedMediaSource" {
+                win_put(mut rt, ctor, "isTypeSupported", rt.new_native(m26, 4010, "isTypeSupported", 1))
+            }
+            rt.define_global(pair.1, ctor)
+        }
     }
 }
 
@@ -213,6 +232,9 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
     let insecure: Option<bool> = .None
     for i in web.IFACES[cls].from..web.IFACES[cls].to {
         let d = web.member_at(web.IFACES[cls].area, i)
+        // Match Ladybird capabilities/paths that DataDome probes.
+        if (cls == web.CLS_NAVIGATOR || cls == web.CLS_WORKER_NAVIGATOR) && (d.name == "share" || d.name == "canShare" || d.name == "storage" || d.name == "connection") { continue }
+        if cls == web.CLS_HTML_VIDEO_ELEMENT && d.name == "getVideoPlaybackQuality" { continue }
         // TouchEvent is constructible on desktop, but the touch-handler
         // attributes themselves are a capability signal for touch screens.
         if !rt.host.tools.touch && d.name.starts_with("ontouch") { continue }

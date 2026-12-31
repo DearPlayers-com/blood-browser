@@ -8029,12 +8029,10 @@ pub fn indexed_get(mut rt: js.Runtime, cls: u16, ix: u32, i: u32) -> js.Value fa
             if r.is_none() { js.EMPTY } else { web.wrap_node(mut rt, r) }
         }
         CLS_MIME_TYPE_ARRAY => {
-            let r = web.MimeTypeArray_item(i)
-            if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
+            web.MimeTypeArray_entry(mut rt, i)
         }
         CLS_PLUGIN_ARRAY => {
-            let r = web.PluginArray_item(i)
-            if r.is_none() { js.EMPTY } else { web.wrap_plugin(mut rt, r) }
+            web.PluginArray_entry(mut rt, i)
         }
         CLS_TEXT_TRACK_CUE_LIST => {
             let r: js.Value = web.TextTrackCueList_indexed_get(rt, web.Handle { ix }, i)
@@ -8095,12 +8093,10 @@ pub fn named_get(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> js.Value f
             (match r { .Some(x) => x, .None => js.EMPTY })
         }
         CLS_MIME_TYPE_ARRAY => {
-            let r = web.MimeTypeArray_named_item(name)
-            if r.is_none() { js.EMPTY } else { web.wrap_mime_type(mut rt, r) }
+            web.MimeTypeArray_entry(mut rt, web.MimeTypeArray_index_by_name(name))
         }
         CLS_PLUGIN_ARRAY => {
-            let r = web.PluginArray_named_item(name)
-            if r.is_none() { js.EMPTY } else { web.wrap_plugin(mut rt, r) }
+            web.PluginArray_entry(mut rt, web.PluginArray_index_by_name(name))
         }
         CLS_STORAGE => {
             let r: js.Value = web.Storage_named_get(mut rt, web.Handle { ix }, name)
@@ -13366,7 +13362,7 @@ pub const MEMBERS_WINDOW: [web.Member; 89] = [
     web.Member { name: "brands", kind: 1, len: 0, flags: 0, get: 0x1a0073, set: 0xffffffff },
     web.Member { name: "mobile", kind: 1, len: 0, flags: 0, get: 0x1a0075, set: 0xffffffff },
     web.Member { name: "platform", kind: 1, len: 0, flags: 0, get: 0x1a0077, set: 0xffffffff },
-    web.Member { name: "getHighEntropyValues", kind: 0, len: 1, flags: 0, get: 0x1a0079, set: 0xffffffff },
+    web.Member { name: "getHighEntropyValues", kind: 0, len: 1, flags: 0, get: 0xffffffff, set: 0xffffffff },
     web.Member { name: "toJSON", kind: 0, len: 0, flags: 0, get: 0x1a007a, set: 0xffffffff },
     // Origin
     web.Member { name: "from", kind: 0, len: 1, flags: 1, get: 0x1a007c, set: 0xffffffff },
