@@ -1367,10 +1367,12 @@ class Gen:
             if self.members[a]:
                 o += '        %d => web.gen.MEMBERS_%s[i].clone()\n' % (k, a.upper())
         o += '        _ => web.Member { name: "", kind: 0, len: 0, flags: 0, get: 0, set: 0 }\n    }\n}\n\n'
-        o += '/// The dispatcher of a module: the high half of a native reference.\npub fn module_fn(m: u32) -> js.NativeMod {\n    match m {\n        1 => js.NativeMod { f: web.bind.call_reflect }\n        2 => js.NativeMod { f: web.bind.call_handler }\n        3 => js.NativeMod { f: web.bind.call_iter }\n'
-        for k, a in enumerate(self.areas):
-            o += '        %d => js.NativeMod { f: web.gen.call_%s }\n' % (k + FIRST_AREA, a)
-        o += '        _ => js.NativeMod { f: web.bind.call_ctor }\n    }\n}\n\npub const MODULES: u32 = %d\n\n' % (FIRST_AREA + len(self.areas))
+        o += '/// Dispatch by IDL area without erasing the ambient service row.\npub fn invoke_binding(m: u32, mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {\n    match m {\n'
+        targets = ['web.bind.call_reflect', 'web.bind.call_handler', 'web.bind.call_iter']
+        targets.extend('web.gen.call_' + a for a in self.areas)
+        for k, target in enumerate(targets, 1):
+            o += '        %d => %s(mut rt, id, base, argc)\n' % (k, target)
+        o += '        _ => web.bind.call_ctor(mut rt, id, base, argc)\n    }\n}\n\npub const MODULES: u32 = %d\n\n' % (FIRST_AREA + len(self.areas))
         # reflected attributes and handlers
         o += '/// Content attributes read and written by bind_reflect.blood.\npub const REFLECTED: [web.Reflected; %d] = [\n%s\n]\n\n' % (len(self.reflects), ',\n'.join(
             '    web.Reflected { attr: %s, kind: %d, a: %d, b: %d, text: %s, lo: %d, hi: %d, ce: %s }' % (q(at), k, x, y, q(t).replace('\x01', '\\x01'), lo, hi, 'true' if ce else 'false') for at, k, x, y, t, lo, hi, ce in self.reflects))

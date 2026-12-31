@@ -98,10 +98,6 @@
 /// (`rt.new_list`, `heap.blood`), or in `rt.buffers`.
 namespace js
 
-/// A module's dispatcher: runs native `id` with its arguments at `stack[base..base + argc]`. It puts
-/// the result in `rt.ret` and answers true, or a thrown value in `rt.exc` and answers false.
-@derive(Copy)
-pub struct NativeMod { pub f: fn(mut Runtime, u32, u32, u32) -> bool }
 
 @derive(Copy, Eq)
 pub enum DefKind { Method, Getter, Setter }
@@ -865,7 +861,7 @@ pub fn Runtime.new_private_name(mut rt: Runtime, description: Value) -> Key {
 ///   EXOTIC_KEYS    push the names to `rt.keys`
 /// To throw, set `rt.exc`; it is EMPTY otherwise.
 @derive(Copy)
-pub struct ExoticMod { pub f: fn(mut Runtime, u32, u32, Key, Value) -> bool }
+pub enum ExoticMod { None, Web }
 
 pub const EXOTIC_GET: u32 = 0
 pub const EXOTIC_DEFINE: u32 = 1
@@ -874,13 +870,11 @@ pub const EXOTIC_KEYS: u32 = 3
 /// A legacy named setter can handle an own assignment before prototype lookup.
 pub const EXOTIC_SET: u32 = 4
 
-priv fn no_exotic(mut _rt: Runtime, _op: u32, _o: u32, _key: Key, _v: Value) -> bool { false }
 
-pub fn Runtime.exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool fails { Throw } {
+pub fn Runtime.exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     rt.exc = EMPTY
     rt.ret = TRUE
-    let f = rt.exotic_mod.f
-    let done = f(mut rt, op, o, key, v)
+    let done = rt.exotic_mod is .Web && web.bind.exotic(mut rt, op, o, key, v)
     if !rt.exc.is_empty() { fail Throw { v: rt.exc } }
     done
 }

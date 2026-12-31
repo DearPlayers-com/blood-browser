@@ -116,8 +116,7 @@ priv fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool {
         rt.ret = value
         return true
     }
-    let dispatch = module_fn(area).f
-    dispatch(mut rt,id,base,argc)
+    invoke_binding(area, mut rt, id, base, argc)
     }
 }
 
