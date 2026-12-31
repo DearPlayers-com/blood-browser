@@ -259,7 +259,22 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     } else if op == TOP {
         if !global_read(mut m,rt,f,d,miss) { return 1 }
         return 3
-    } else if op == RECORD || op == ARRAY {
+    } else if op == NAME_VALUE && c == 0 {
+        let name = rt.units[f.unit].names[b]
+        if is_unmade(name.bits) || !name.is_string() { return 1 }
+        m.slot(true,0,a)
+        check_tag(mut m,false,TAG_OBJECT)
+        m.jump(5,miss)
+        m.emit([0x89,0xc0])
+        bounded(mut m,miss)
+        m.emit([0x80,0x7c,0xc2,4,CLASS_FUNCTION])
+        m.jump(5,miss)
+        m.emit([0xf6,0x44,0xc2,5,(HF_LAZY>>40).to_u8()])
+        m.jump(4,miss)
+        heap_add(mut m,6,miss)
+        m.imm(6,name.bits)
+        m.emit([0x48,0x89,0x34,0xc2])
+    } else if op == RECORD || op == ARRAY || op == CLOSURE || op == ENV {
         if !literal_cell(mut m,rt,f,d,miss) { return 1 }
         return 3
     } else if op == ARG && b < 128 {
@@ -551,21 +566,26 @@ priv fn native_site(mut m:jsjit.X64,rt:Runtime,f:Func,pc:u32,d:BaselineOp,miss:u
         argc = if parameter == 0 { 0 } else { 1 }
         if parameter == 0 { parameter = 255 }
         else if parameter > f.regs { return 1 }
-        if d.b >= f.regs || s.holder == 0 || s.slot != DATA_SLOT || s.inherited == OF_STRING { return 1 }
+        let own = s.inline_offset != 0 && s.shapes[0] != 0
+        if d.b >= f.regs || (!own && (s.holder == 0 || s.slot != DATA_SLOT || s.inherited == OF_STRING)) { return 1 }
         m.slot(true,6,d.b)
         check_tag(mut m,true,TAG_OBJECT)
-        m.jump(5,miss)
-        m.emit([0x41,0x81,0x79,112])
-        m.word(s.epoch)
         m.jump(5,miss)
         m.emit([0x89,0xf0])
         bounded(mut m,miss)
         m.emit([0x81,0x3c,0xc2])
-        m.word(s.inherited)
+        m.word(if own { s.shapes[0] } else { s.inherited })
         m.jump(5,miss)
-        m.bytes.push(0xb8)
-        m.word(s.holder)
-        bounded(mut m,miss)
+        if own {
+            heap_add(mut m,s.inline_offset,miss)
+        } else {
+            m.emit([0x41,0x81,0x79,112])
+            m.word(s.epoch)
+            m.jump(5,miss)
+            m.bytes.push(0xb8)
+            m.word(s.holder)
+            bounded(mut m,miss)
+        }
         m.emit([0x48,0x8b,0x04,0xc2])
     } else {
         if window > 255 || window+1 >= f.regs { return 1 }
@@ -629,12 +649,29 @@ priv fn global_read(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) -> 
 /// handed-out bump range. The checked exclusive end dominates every store.
 priv fn literal_cell(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) -> bool {
     let array = d.op == ARRAY
-    let shape = if array { find_transition(rt,rt.proto(P_ARRAY).ix()|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32()) } else { d.b }
+    let function = d.op == CLOSURE
+    let scope = d.op == ENV
+    let name = EMPTY_STRING
+    let shape = d.b
+    if array {
+        shape = find_transition(rt,rt.proto(P_ARRAY).ix()|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32())
+    } else if function {
+        let callee = rt.funcs[d.b]
+        let ast = rt.units[callee.unit].tree.funcs[callee.index]
+        let proto = rt.proto(function_proto(ast))
+        shape = find_transition(rt,proto.ix()|0x8000_0000,0,(8<<16)|(6<<8)|CLASS_FUNCTION.to_u32())
+        if ast.name != NIL {
+            name = rt.units[callee.unit].names[ast.name]
+            if is_unmade(name.bits) { return false }
+        }
+        if f.regs <= 1 { return false }
+    }
     if shape == 0 { return false }
     let words = rt.shapes[shape].words.to_u32()
     let count = if array { d.b } else { rt.shapes[shape].count }
-    if words > 24 || count > 16 || d.c >= f.regs || count > f.regs-d.c { return false }
-    if !array && (count+2 > words || rt.shapes[shape].class != CLASS_OBJECT) { return false }
+    if words > 24 || count > 16 { return false }
+    if !scope && !function && (d.c >= f.regs || count > f.regs-d.c) { return false }
+    if d.op == RECORD && (count+2 > words || rt.shapes[shape].class != CLASS_OBJECT) { return false }
     let size = words + (if array && count > 0 { (count|1)+1 } else { 0 })
     m.emit([0x41,0x8b,0x81])
     m.word(144)
@@ -645,14 +682,25 @@ priv fn literal_cell(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) ->
     m.jump(7,miss)
     m.emit([0x4d,0x89,0x91])
     m.word(144)
-    m.imm(6,head(rt.shapes[shape].class,shape,words))
+    m.imm(6,head(rt.shapes[shape].class,shape,words) | (if function { HF_LAZY } else { 0 }))
     m.emit([0x48,0x89,0x34,0xc2])
     if array && count > 0 {
         m.emit([0x48,0x8d,0x70,words.to_u8()])
     } else { m.emit([0x31,0xf6]) }
     m.emit([0x48,0x89,0x74,0xc2,8])
     for i in 2u32..size {
-        if array && i == 2 { m.imm(6,Value.int(count.to_i32()).bits) }
+        if function {
+            if i == 2 { m.imm(6,Value.raw(d.b.to_u64()).bits) }
+            else if i == 3 { m.slot(true,6,1) }
+            else if i == 6 { m.imm(6,name.bits) }
+            else { m.imm(6,UNDEFINED.bits) }
+        } else if scope {
+            if i == 2 { m.slot(true,6,d.a) }
+            else if i == 4 { m.imm(6,Value.raw((d.c&127).to_u64()).bits) }
+            else if i >= ENV_FIRST && i-ENV_FIRST < count && d.c&128 != 0 &&
+                rt.tables[rt.shapes[shape].table].props[i-ENV_FIRST].flags & ENUMERABLE == 0 { m.imm(6,EMPTY.bits) }
+            else { m.imm(6,UNDEFINED.bits) }
+        } else if array && i == 2 { m.imm(6,Value.int(count.to_i32()).bits) }
         else if array && i == words { m.imm(6,(count|1).to_u64()|(KIND_LIST.to_u64()<<32)) }
         else if array && i >= words+1 {
             if i-words-1 < count { m.slot(true,6,d.c+i-words-1) } else { m.imm(6,EMPTY.bits) }
