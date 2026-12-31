@@ -1,0 +1,28 @@
+namespace jsjit
+
+/// Only the compiler may mint an entry, and only for a live executable
+/// mapping of its own code. No public constructor from a page-supplied word.
+pub struct GeneratedEntry {
+    priv address: u64
+}
+
+pub shareable extern service GeneratedABI {
+    @indirect fn enter(fp: u64) -> u64
+}
+
+/// None means stay in the interpreter. No code is published yet.
+pub shareable service RunGenerated {
+    fn enter(code: GeneratedEntry) -> Option<u64>
+}
+
+pub layer RunGenerated.Off: RunGenerated {
+    fn enter(code: GeneratedEntry) -> Option<u64> { .None }
+}
+
+pub layer RunGenerated.Page: RunGenerated needs { GeneratedABI, Native, std.sys.Env } {
+    fn enter(code: GeneratedEntry) -> Option<u64> {
+        let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
+        if code.address == 0 || !(mode is "" | "1" | "trace") || Native.permitted() != 1 { return .None }
+        .Some(GeneratedABI.enter(code.address))
+    }
+}
