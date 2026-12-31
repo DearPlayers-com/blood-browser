@@ -273,8 +273,14 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     } else if op == LOAD && (b | (c<<8)) < rt.consts.len() {
         m.imm(0,rt.consts[b | (c<<8)].bits)
         m.slot(false,0,a)
+    } else if op == CALL || op == BARE_CALL || op == INVOKE {
+        return native_site(mut m,rt,f,pc,d,miss)
     } else if op == RET {
-        return 0
+        m.slot(true,6,a)
+        m.emit([0x41,0xc7,0x41,104])
+        m.word(pc)
+        m.emit([0x41,0xff,0xa1])
+        m.word(136)
     } else if (op == SCOPED || op == SET_SCOPED) && b < 16 && c < ENV_INLINE && f.regs > 1 {
         let levels = if op == SCOPED { b } else { b>>1 }
         m.slot(true,0,1)
@@ -530,5 +536,54 @@ priv fn next_array(mut m:jsjit.X64, dst:u32, state:u32, expected:u64, miss:u32) 
 pub fn baseline_publish_handler(mut rt:Runtime, pending:u64, env:u64) {
     let d = decode_base(rt,(pending-1).to_u32())
     rt.handlers.push(Handler { frame:(rt.frames.len()-1).to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[rt.frames.len()-1].base+d.a, cleanup:d.op == FINALLY })
+}
+
+
+/// Stage ordinary calls in volatile registers. In particular don't
+/// touch INVOKE's scratch window until the last callee guard succeeds.
+priv fn native_site(mut m:jsjit.X64,rt:Runtime,f:Func,pc:u32,d:BaselineOp,miss:u32) -> u8 {
+    if d.a > 255 || d.next >= f.end || (f.strict && tail_return(rt.code,d.next,d.a)) { return 1 }
+    let window = d.b
+    let argc = d.c
+    let parameter = 0u32
+    if d.op == INVOKE {
+        let s = rt.sites[f.first_site+d.c]
+        window = s.scratch.to_u32()
+        parameter = s.parameter.to_u32()
+        argc = if parameter == 0 { 0 } else { 1 }
+        if parameter == 0 { parameter = 255 }
+        else if parameter > f.regs { return 1 }
+        if d.b >= f.regs || s.holder == 0 || s.slot != DATA_SLOT || s.inherited == OF_STRING { return 1 }
+        m.slot(true,6,d.b)
+        check_tag(mut m,true,TAG_OBJECT)
+        m.jump(5,miss)
+        m.emit([0x41,0x81,0x79,112])
+        m.word(s.epoch)
+        m.jump(5,miss)
+        m.emit([0x89,0xf0])
+        bounded(mut m,miss)
+        m.emit([0x81,0x3c,0xc2])
+        m.word(s.inherited)
+        m.jump(5,miss)
+        m.bytes.push(0xb8)
+        m.word(s.holder)
+        bounded(mut m,miss)
+        m.emit([0x48,0x8b,0x04,0xc2])
+    } else {
+        if window > 255 || window+1 >= f.regs { return 1 }
+        m.slot(true,0,window)
+        if d.op == BARE_CALL { m.imm(6,UNDEFINED.bits) }
+        else { m.slot(true,6,window+1) }
+    }
+    if argc > 255 || window+2+argc > f.regs { return 1 }
+    m.emit([0x41,0xba])
+    m.word(window | (d.a<<8) | (argc<<16) | (parameter<<24))
+    m.emit([0x41,0xbb])
+    m.word(d.next)
+    m.emit([0x41,0xc7,0x41,104])
+    m.word(pc)
+    m.emit([0x41,0xff,0xa1])
+    m.word(128)
+    2
 }
 

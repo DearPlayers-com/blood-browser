@@ -21,6 +21,12 @@ const cases = [
   ['call', '(()=>{function step(x){return x+1}return ()=>{let t=0;for(let i=0;i<800;i++)t=step(t);return t}})()'],
   ['throw', '(()=>{function bad(){throw 42}return ()=>{try{bad()}catch(e){return e}}})()'],
   ['native', '()=>Math.floor(4.5)+1'],
+  ['missing', '(()=>{function sum(x,y){return y===undefined?x:0}return ()=>{let t=0;for(let i=0;i<100;i++)t+=sum(i);return t}})()'],
+  ['extra', '(()=>{function sum(x){return arguments.length+x}return ()=>{let t=0;for(let i=0;i<100;i++)t+=sum(i,1,2);return t}})()'],
+  ['method', '(()=>{class A{f(x){return x+this.n}}const a=new A;a.n=7;return ()=>{let t=0;for(let i=0;i<100;i++)t+=a.f(i);return t}})()'],
+  ['constructor', '(()=>{function C(x){this.n=x;if(x>8)return {n:7}}return ()=>{let t=0;for(let i=0;i<100;i++)t+=new C(i).n;return t}})()'],
+  ['closure', '(()=>{const add=x=>y=>x+y;return ()=>{let t=0;for(let i=0;i<100;i++)t+=add(i)(2);return t}})()'],
+  ['recursive', '(()=>{function rec(x){return x?rec(x-1)+1:0}return ()=>rec(30)})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 try {
@@ -28,11 +34,11 @@ try {
     const file = join(dir, 'case.js');
     const script = "'use strict';(" + expression + ')';
     writeFileSync(file, script);
-    const line = execFileSync(process.argv[2], ['baseline', file, '3'], {encoding:'utf8'});
+    const line = execFileSync(process.argv[2], ['baseline', file, '3', 'gc'], {encoding:'utf8'});
     const fields = line.trim().split('\t');
     assert.equal(fields[0], String(eval(script)()), name);
     if (name === 'poll') assert.ok(+fields[11] > 0);
-    if (name === 'call') assert.ok(+fields[8] >= 2400 && +fields[7] === 3);
+    if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
     console.log('ok', name);
   }
 } finally { rmSync(dir, {recursive:true}); }

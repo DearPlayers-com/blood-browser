@@ -907,7 +907,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let kind = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0 }
                 if kind == CLASS_FUNCTION {
                     let n = rt.heap[f.ix() + 2].to_u32()
-                    if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
+                    if !std.mem.same_type<T,u8>() && op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
                         fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
                         let from = (base + b + 2).to_u64()
                         let v = if rt.funcs[n].leaf != 0 {
@@ -927,7 +927,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                             continue
                         }
                     }
-                    if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
+                    if !std.mem.same_type<T,u8>() && op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
                         if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }

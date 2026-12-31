@@ -28,7 +28,7 @@ priv fn bench() -> u8 needs { Enter, jsjit.Code, jsjit.Native, std.tasks.Tasks, 
     if args.len() < 2 { return 2 }
     let count = std.num.parse_u64(args[0]) ?? 1
     let src = std.sys.Fs.read_text(args[1])?
-    if args[0] == "baseline" { return measure(src,if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 })? }
+    if args[0] == "baseline" { return measure(src,if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 },args.len() > 3 && args[3] == "gc")? }
     let setup = if args.len() > 2 { std.sys.Fs.read_text(args[2])? } else { "" }
     let request = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
     let mode = if jsjit.enabled(request) { request.clone() } else { "0" }
