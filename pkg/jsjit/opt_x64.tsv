@@ -24,6 +24,7 @@
 415d	pop    %r13
 415e	pop    %r14
 415f	pop    %r15
+4183e801	sub    $0x1,%r8d
 4183f801	cmp    $0x1,%r8d
 4189c20fafc6	mov    %eax,%r10d; imul   %esi,%eax
 4189c24989d399f7fe89d04c89da85c0	mov    %eax,%r10d; mov    %rdx,%r11; cltd; idiv   %esi; mov    %edx,%eax; mov    %r11,%rdx; test   %eax,%eax
@@ -36,6 +37,7 @@
 4801f0488b44c208	add    %rsi,%rax; mov    0x8(%rdx,%rax,8),%rax
 480534120000	add    $0x1234,%rax
 4809f0	or     %rsi,%rax
+480f45c6	cmovne %rsi,%rax
 4831c648c1ee304989c249c1ea304181f234120000	xor    %rax,%rsi; shr    $0x30,%rsi; mov    %rax,%r10; shr    $0x30,%r10; xor    $0x1234,%r10d
 4839f0	cmp    %rsi,%rax
 4881c434120000	add    $0x1234,%rsp
@@ -113,6 +115,7 @@
 8b04c2	mov    (%rdx,%rax,8),%eax
 8b44c208	mov    0x8(%rdx,%rax,8),%eax
 8b44c210	mov    0x10(%rdx,%rax,8),%eax
+a801	test   $0x1,%al
 d3e0	shl    %cl,%eax
 d3e8	shr    %cl,%eax
 d3f8	sar    %cl,%eax

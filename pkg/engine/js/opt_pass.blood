@@ -197,6 +197,11 @@ priv fn opt_simplify(mut g: OptGraph) {
                 let a = g.nodes[n.x]
                 let rhs = if n.y == NIL { a } else { g.nodes[n.y] }
                 n = opt_fold(n,a,rhs)
+                if n.op is .Number && a.op is .Box && g.nodes[a.x].rep is .I32 {
+                    n.op = .Unbox
+                    n.y = NIL
+                    n.state = NIL
+                }
                 if n.op is .Arithmetic && n.imm == 10 && rhs.op is .Constant && rhs.bits == INT_BITS { link[id] = n.x }
                 if n.op is .Present && a.present { link[id] = n.x }
                 if n.op is .Bounds && a.lo >= 0 && a.hi < rhs.lo { link[id] = n.x }
@@ -211,7 +216,8 @@ priv fn opt_simplify(mut g: OptGraph) {
     opt_rewrite(mut g,link)
 }
 
-priv fn opt_dead(mut g: OptGraph) {
+priv fn opt_dead(mut g: OptGraph, native_maps:bool = false) {
+    g.native_maps = native_maps
     let work: Vec<u32> = []
     let live = Vec.filled(g.nodes.len(),false)
     for b in g.order {
@@ -220,7 +226,7 @@ priv fn opt_dead(mut g: OptGraph) {
             if !n.dead && (n.rep is .Effect || opt_guard(n.op)) { work.push(id) }
         }
         // Poll exits publish the whole post-branch window before GC.
-        if g.blocks[b].taken != NIL {
+        if !native_maps && g.blocks[b].taken != NIL {
             for v in g.blocks[b].out { work.push(v) }
         }
     }
@@ -274,7 +280,7 @@ priv fn opt_hoist(mut g: OptGraph) {
                 let id = g.blocks[b].code[j]
                 let n = g.nodes[id]
                 let movable = !n.dead && ((n.op is .Constant | .Int | .Number | .Shape | .Dense |
-                    .Length | .Capacity | .Elements | .Present | .Bounds | .Callee | .Scope | .Unbox) ||
+                    .Length | .Capacity | .Elements | .Present | .Bounds | .Callee | .Scope | .Unbox | .Environment) ||
                     (kills == 0 && n.op is .Slot | .Element))
                 // Inline snapshots and calls stay together.
                 if n.state != NIL && g.states[n.state].parent != NIL { movable = false }
@@ -353,6 +359,11 @@ priv fn opt_phi_range(g: OptGraph, phi: OptNode) -> (bool,i64,i64) {
             if !v.is_int() { return (false,l,h) }
             l = v.as_int().to_i64()
             h = l
+        } else if n.op is .Select {
+            let (ok,a,b) = opt_choice_range(g,id,NIL,l,h,0)
+            if !ok { return (false,l,h) }
+            l = a
+            h = b
         } else if n.op is .Box && g.nodes[n.x].rep is .I32 {
             l = g.nodes[n.x].lo
             h = g.nodes[n.x].hi

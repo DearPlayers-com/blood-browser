@@ -1,0 +1,70 @@
+namespace js
+
+/// A boxed SSA name can share an unboxed location if all its real users
+/// consume that representation. Deoptimization-only uses box in the stub.
+/// 1 = i32, 2 = f64. The IR remains fully tagged at bytecode boundaries.
+priv fn opt_homes(g:OptGraph,mut raw:Vec<u8>,mut same:Vec<u32>) {
+    for b in g.order {
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead { continue }
+            if n.op is .Box {
+                let x = g.nodes[n.x]
+                raw[id] = if x.rep is .I32 { 1 } else if x.rep is .F64 { 2 } else { 0 }
+            }
+            if n.op is .Phi {
+                let kind = 0u8
+                for p in g.blocks[b].pred {
+                    if g.blocks[p].rank == NIL { continue }
+                    let e = g.nodes[g.blocks[p].out[n.imm]]
+                    let k = 0u8
+                    if e.op is .Box {
+                        let rep = g.nodes[e.x].rep
+                        k = if rep is .I32 { 1 } else if rep is .F64 { 2 } else { 0 }
+                    } else if e.op is .Constant && (Value { bits:e.bits }).is_int() { k = 1 }
+                    if k == 0 || kind != 0 && kind != k { kind = 0; break }
+                    kind = k
+                }
+                raw[id] = kind
+            }
+        }
+    }
+    for n in g.nodes {
+        if n.dead { continue }
+        if n.x != NIL && !(raw[n.x] == 1 && (n.op is .Int || n.op is .Unbox && n.rep is .I32)) &&
+            !(raw[n.x] == 2 && n.op is .Number) { raw[n.x] = 0 }
+        if n.y != NIL && !(n.op is .Int | .Number) { raw[n.y] = 0 }
+        if n.z != NIL { raw[n.z] = 0 }
+    }
+    // A phi copy must be representation preserving. Constants can be
+    // materialized in either representation without a persistent home.
+    loop {
+        let changed = false
+        for b in g.order {
+            for id in g.blocks[b].code {
+                let n = g.nodes[id]
+                if n.dead || !(n.op is .Phi) { continue }
+                for p in g.blocks[b].pred {
+                    if g.blocks[p].rank == NIL { continue }
+                    let src = g.blocks[p].out[n.imm]
+                    if raw[id] != raw[src] && !(g.nodes[src].op is .Constant) {
+                        raw[id] = 0
+                        raw[src] = 0
+                        changed = true
+                    }
+                }
+            }
+        }
+        if !changed { break }
+    }
+    for b in g.order {
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead || n.x == NIL || g.nodes[n.x].op is .Constant | .Input { continue }
+            if (n.op is .Box && raw[id] != 0) || (raw[n.x] != 0 && n.op is .Int | .Number | .Unbox) ||
+                n.op is .Present | .Bounds {
+                same[id] = if same[n.x] == NIL { n.x } else { same[n.x] }
+            }
+        }
+    }
+}

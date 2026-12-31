@@ -4,6 +4,8 @@ namespace js
 /// Inputs stay in immutable VM slots until an exit. Constants rematerialize.
 /// RAX, RSI, R10, R11 and XMM0/1 are the parallel-copy/emitter scratch set.
 pub struct OptAlloc {
+    pub raw: Vec<u8>
+    pub same: Vec<u32>
     pub loc: Vec<u32>
     pub last: Vec<u32>
     pub spill: u32 = 0
@@ -19,6 +21,9 @@ priv fn opt_use(mut end: Vec<u32>, id: u32, at: u32) {
 /// Include the complete chain of exit recipes even on infrequent edges.
 pub fn opt_allocate(g: OptGraph) -> OptAlloc {
     let count = g.nodes.len()
+    let same = Vec.filled(count,NIL)
+    let raw = Vec.filled(count,0u8)
+    opt_homes(g,mut raw,mut same)
     let def = Vec.filled(count,NIL)
     let end = Vec.filled(count,0u32)
     let first = Vec.filled(g.blocks.len(),0u32)
@@ -53,6 +58,7 @@ pub fn opt_allocate(g: OptGraph) -> OptAlloc {
             }
         }
     }
+    for id in schedule { if same[id] != NIL { opt_use(mut end,same[id],end[id]) } }
     // A definition above a header, used within the loop, is live all
     // the way round the backedge, including nested loops and OSR paths.
     for b in g.order {
@@ -63,14 +69,15 @@ pub fn opt_allocate(g: OptGraph) -> OptAlloc {
             }
         }
     }
-    let out = OptAlloc { loc:Vec.filled(count,NIL), last:move end }
+    let out = OptAlloc { raw:move raw, same:move same, loc:Vec.filled(count,NIL), last:move end }
     let busy = Vec.filled(32,0u32)
     for id in schedule {
         let n = g.nodes[id]
         if n.rep is .Effect || n.op is .Constant | .Input { continue }
+        if out.same[id] != NIL { out.loc[id] = out.loc[out.same[id]]; continue }
         let start = def[id]
         let where = NIL
-        if !(n.rep is .F64) {
+        if !(n.rep is .F64) && out.raw[id] != 2 {
             for reg in [3u32,5,12,13,14,15] {
                 if busy[reg] < start { where = reg; break }
             }

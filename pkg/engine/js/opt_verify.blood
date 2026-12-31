@@ -23,6 +23,7 @@ priv fn opt_types(g: OptGraph, n: OptNode) -> bool {
         .Checked => a is .I32 && b is .I32 && r is .I32 && (n.imm <= 2 || n.imm == 4 || n.imm == 8)
         .Arithmetic => a == b && r == a && ((a is .I32 && (n.imm <= 2 || n.imm >= 6 && n.imm <= 11 && n.imm != 8)) ||
             (a is .F64 && n.imm <= 3))
+        .Select => (a is .I32 | .Bool) && b is .Tagged && c is .Tagged && r is .Tagged
         .Compare => a == b && (a is .I32 | .F64) && r is .Bool && n.imm >= 12 && n.imm <= 19
         .Elements => a is .Ref && r is .Ref
         .Capacity => a is .Ref && r is .I32
@@ -31,7 +32,8 @@ priv fn opt_types(g: OptGraph, n: OptNode) -> bool {
         .Element => a is .Ref && b is .I32 && r is .Tagged
         .WriteElement => a is .Ref && b is .I32 && c is .Tagged && r is .Effect
         .WriteSlot => a is .Ref && b is .Tagged && r is .Effect
-        .Branch => (a is .Tagged | .Bool || n.imm == JMP) && r is .Effect
+        .Branch => r is .Effect && (if n.bits == 0 { a is .Tagged | .Bool || n.imm == JMP }
+            else { g.native_maps && a is .I32 && b is .I32 && n.bits >= 12 && n.bits <= 19 })
         .Return => a is .Tagged && r is .Effect
     }
 }
@@ -71,7 +73,7 @@ pub fn opt_verify(g: OptGraph) -> bool {
         }
     }
     for b in g.order {
-        if g.blocks[b].taken != NIL {
+        if !g.native_maps && g.blocks[b].taken != NIL {
             for v in g.blocks[b].out {
                 if !opt_available(g,pos,v,b,NIL) || !(g.nodes[v].rep is .Tagged) { return false }
             }

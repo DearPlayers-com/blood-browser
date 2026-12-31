@@ -50,7 +50,8 @@ priv fn opt_inline(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u
             }
         }
     }
-    if number >= rt.funcs.len() || !opt_small(rt,number,feedback) { return false }
+    if number >= rt.funcs.len() { return false }
+    if !opt_small(rt,number,feedback) { return opt_expand(mut g,b,rt,d,state,mut r,obs,feedback) }
     let f = rt.funcs[number]
     if rt.units[f.unit].realm != realm || (!f.strict && !(f.kind is .Arrow) && d.op == CALL) { return false }
     let callee = r[args]

@@ -54,6 +54,7 @@ priv fn opt_edge_code(mut m: jsjit.X64, g: OptGraph, a: OptAlloc, from: u32, to:
             if a.loc[g.blocks[from].out[g.nodes[other].imm]] == a.loc[id] { hazard = true; break }
         }
         opt_read(mut m,g,a,src,0)
+        if a.raw[id] == 1 && g.nodes[src].op is .Constant { m.emit([0x89,0xc0]) }
         if hazard {
             m.spill(false,0,a.spill+scratch.len().to_u32())
             scratch.push(id)
@@ -77,6 +78,11 @@ priv fn opt_word(mut m:jsjit.X64, field:u32, v:u32) {
     m.control(false,0,field)
 }
 
+priv fn opt_box_home(mut m:jsjit.X64,a:OptAlloc,id:u32) {
+    if a.raw[id] == 1 { opt_tag(mut m) }
+    if a.raw[id] == 2 { opt_box_double(mut m) }
+}
+
 /// Exit maps are tagged. Protect overlapping original input moves; all
 /// allocated temporaries are independent of RDI. An inlined child travels
 /// through the control slice until the driver can grow the frame vector.
@@ -88,10 +94,12 @@ priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
     if e.reason == 2 || e.reason == 3 {
         if n.x != NIL {
             opt_read(mut m,g,a,n.x,0)
+            if g.nodes[n.x].rep is .I32 { opt_tag(mut m) } else { opt_box_home(mut m,a,n.x) }
             m.control(false,0,if n.reversed { 40 } else { 39 })
         }
         if n.y != NIL {
             opt_read(mut m,g,a,n.y,0)
+            if g.nodes[n.y].rep is .I32 { opt_tag(mut m) } else { opt_box_home(mut m,a,n.y) }
             m.control(false,0,if n.reversed { 39 } else { 40 })
         }
         opt_word(mut m,59,g.blocks[n.block].pc)
@@ -104,6 +112,7 @@ priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
         let parent = g.states[s].parent
         for i in 0..g.states[s].regs.len() {
             opt_read(mut m,g,a,g.states[s].regs[i],0)
+            opt_box_home(mut m,a,g.states[s].regs[i])
             m.control(false,0,64+i.to_u32())
         }
         opt_word(mut m,42,g.states[s].regs.len().to_u32())
@@ -127,6 +136,7 @@ priv fn opt_stub(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,e:OptExit,size:u32) {
             if src.imm == i { continue }
             m.spill(true,0,a.spill+i)
         } else { opt_read(mut m,g,a,id,0) }
+        opt_box_home(mut m,a,id)
         m.slot(false,0,i)
     }
     m.preserve(a.saved,true,size)
@@ -158,7 +168,12 @@ priv fn opt_branch(mut m:jsjit.X64, mut exits:Vec<OptExit>,g:OptGraph,a:OptAlloc
     }
     opt_read(mut m,g,a,n.x,0)
     let normal = m.label()
-    if n.imm == JNULL || n.imm == JEMPTY || n.imm == JDEF {
+    if n.bits != 0 {
+        opt_read(mut m,g,a,n.y,6)
+        m.emit([0x39,0xf0])
+        let cc = relation(n.bits.to_u32(),false)
+        m.jump(if n.imm == JF { cc } else { cc ^ 1 },normal)
+    } else if n.imm == JNULL || n.imm == JEMPTY || n.imm == JDEF {
         if n.imm == JNULL { m.emit([0x48,0x83,0xc8,1]) }
         m.imm(6,if n.imm == JEMPTY { EMPTY.bits } else if n.imm == JDEF { UNDEFINED.bits } else { NULL.bits })
         m.emit([0x48,0x39,0xf0])
@@ -261,6 +276,7 @@ pub fn opt_compile(g:OptGraph, targets:[u64],count:bool = false) -> OptNative {
         }
     }
     for e in exits {
+        if !m.used(e.label) { continue }
         if m.bytes.len() > 262144 { return OptNative {} }
         opt_stub(mut m,g,a,e,size)
     }

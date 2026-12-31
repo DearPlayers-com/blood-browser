@@ -128,10 +128,18 @@ priv fn opt_load_slot(mut m:jsjit.X64,off:u32) {
 priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> bool {
     let n = g.nodes[id]
     if n.op is .Input | .Phi | .Constant { return true }
+    if a.same[id] != NIL && !(n.op is .Present | .Bounds) { return true }
     if n.x != NIL { opt_read(mut m,g,a,n.x,0) }
     if n.y != NIL && !(n.op is .Int | .Number) { opt_read(mut m,g,a,n.y,6) }
     match n.op {
+        .Select => {
+            if g.nodes[n.x].rep is .Bool { m.emit([0xa8,1]) }
+            else { m.emit([0x85,0xc0]) }
+            opt_read(mut m,g,a,n.z,0)
+            m.emit([0x48,0x0f,0x45,0xc6])
+        }
         .Box => {
+            if a.raw[id] != 0 { opt_write(mut m,a.loc[id]); return true }
             if g.nodes[n.x].rep is .I32 { opt_tag(mut m) }
             else if g.nodes[n.x].rep is .F64 { opt_box_double(mut m) }
         }
@@ -246,7 +254,7 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
             m.control(true,0,3)
             m.control(true,6,48)
             m.emit([0x48,0x01,0xf0,0x48,0x3d])
-            m.word(16000)
+            m.word(16000-n.bits.to_u32())
             m.jump(3,miss)
             m.control(true,0,4)
             m.emit([0x48,0x05])
@@ -255,11 +263,17 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
             m.word(49*8)
             m.jump(7,miss)
             m.emit([0x41,0x83,0xf8,1])
+            let fuel = m.bytes.len()-1
+            m.bytes[fuel] = std.num.max(1u8,n.bits.to_u8())
             m.jump(6,miss)
         }
-        .Enter => m.emit([0x41,0xff,0xc8])
+        .Enter => {
+            m.emit([0x41,0x83,0xe8,1])
+            let cost = m.bytes.len()-1
+            m.bytes[cost] = std.num.max(1u8,n.bits.to_u8())
+        }
         _ => { return false }
     }
-    if !(n.rep is .Effect) { opt_write(mut m,a.loc[id]) }
+    if !(n.rep is .Effect) && a.same[id] == NIL { opt_write(mut m,a.loc[id]) }
     true
 }

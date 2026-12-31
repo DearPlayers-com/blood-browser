@@ -1,0 +1,124 @@
+namespace js
+
+/// If-convert small acyclic, read-only regions. Nothing (including fuel)
+/// commits until the entire expansion has succeeded. Thus a guard on a
+/// speculatively evaluated arm resumes BEFORE the external call, not in
+/// a possibly untaken arm. Effectful callees use normal call semantics.
+priv struct OptBudget {
+    left: u32 = 96
+    slots: u32 = 0
+    state: u32
+    block: u32
+    realm: u32
+}
+
+@derive(Copy)
+priv struct OptResult { value:u32 = NIL, calls:u32 = 0 }
+
+priv fn opt_path(mut g:OptGraph,mut budget:OptBudget,rt:Runtime,fb:OptFeedback,
+        func:u32,start:u32,move local:Vec<u32>,argv:[u32],depth:u32) -> OptResult {
+    let b = budget.block
+    let state = budget.state
+    let pc = start
+    let calls = 0u32
+    let f = rt.funcs[func]
+    while budget.left > 0 && pc < f.end {
+        budget.left -= 1
+        let d = decode_base(rt,pc)
+        let op = d.op
+        let a = d.a
+        let rhs = d.b
+        if op == RET { return OptResult { value:local[a], calls } }
+        if op == ARG {
+            if rhs < argv.len() { local[a] = argv[rhs] }
+            else { local[a] = opt_const(mut g,b,UNDEFINED) }
+        } else if op == MOV { local[a] = local[rhs] }
+        else if op == LOAD { local[a] = opt_const(mut g,b,rt.consts[rhs | (d.c<<8)]) }
+        else if op == SCOPED {
+            let at = opt_emit(mut g,b,OptNode { op:.Scope, state, x:local[1], imm:rhs, bits:d.c.to_u64() })
+            local[a] = opt_emit(mut g,b,OptNode { op:.Present, state, x:at, present:true })
+        } else if op == GET {
+            let v = opt_property(mut g,b,state,rt.sites[f.first_site+d.c],local[rhs],NIL,rt.epoch)
+            if v == NIL { return OptResult {} }
+            local[a] = v
+        } else if op == JMP {
+            if rhs < d.next { return OptResult {} }
+            pc = rhs
+            continue
+        } else if op == JFCMP || op == JF || op == JT {
+            if rhs < d.next { return OptResult {} }
+            let cond = local[a]
+            if op == JFCMP {
+                if d.c == NIL || d.extra < 12 || d.extra > 19 { return OptResult {} }
+                let y = opt_rhs(mut g,b,rt,local,d.c)
+                cond = opt_math(mut g,b,state,cond,y,d.extra,0)
+            } else if g.nodes[cond].op is .Box && g.nodes[g.nodes[cond].x].rep is .Bool {
+                cond = g.nodes[cond].x
+            } else { cond = opt_emit(mut g,b,OptNode { op:.Int, rep:.I32, state, x:cond }) }
+            let yes = opt_path(mut g,mut budget,rt,fb,func,if op == JT { rhs } else { d.next },local.clone(),argv,depth)
+            if yes.value == NIL { return OptResult {} }
+            let no = opt_path(mut g,mut budget,rt,fb,func,if op == JT { d.next } else { rhs },move local,argv,depth)
+            if no.value == NIL || no.calls != yes.calls { return OptResult {} }
+            let v = opt_emit(mut g,b,OptNode { op:.Select, x:cond, y:yes.value, z:no.value })
+            return OptResult { value:v, calls:calls+yes.calls }
+        } else if op == BARE_CALL || op == CALL {
+            let obs = opt_observe(fb,func,pc)
+            if obs.number >= rt.funcs.len() || depth >= 3 { return OptResult {} }
+            let args = local.slice(rhs.to_u64()+2,rhs.to_u64()+2+d.c.to_u64())
+            let nested = opt_expand_body(mut g,mut budget,rt,fb,obs,local[rhs],local[rhs+1],op == BARE_CALL,args,depth+1)
+            if nested.value == NIL { return OptResult {} }
+            local[a] = nested.value
+            calls += nested.calls
+        } else if op == UN && d.c == 0 && g.nodes[local[rhs]].op is .Constant {
+            let x = Value { bits:g.nodes[local[rhs]].bits }
+            if !x.is_number() { return OptResult {} }
+            local[a] = opt_const(mut g,b,Value.num(-x.as_num()))
+        } else if !opt_arithmetic(mut g,b,rt,d,state,mut local,0) { return OptResult {} }
+        pc = d.next
+    }
+    OptResult {}
+}
+
+priv fn opt_expand_body(mut g:OptGraph,mut budget:OptBudget,rt:Runtime,fb:OptFeedback,obs:OptObservation,
+        target:u32,receiver:u32,bare:bool,argv:[u32],depth:u32) -> OptResult {
+    if obs.number >= rt.funcs.len() || obs.mode != 0 { return OptResult {} }
+    let f = rt.funcs[obs.number]
+    if f.start == NIL || f.index == 0 || f.generator || f.async_fn || f.regs > 64 ||
+        rt.units[f.unit].realm != budget.realm || !(f.kind is .Normal | .Arrow | .Method) ||
+        (!bare && !f.strict && !(f.kind is .Arrow)) { return OptResult {} }
+    budget.slots += f.regs+argv.len().to_u32()+2
+    let b = budget.block
+    let fnref = opt_emit(mut g,b,OptNode { op:.Callee, rep:.Ref, state:budget.state, x:target, callee:obs.target, imm:obs.number })
+    let undef = opt_const(mut g,b,UNDEFINED)
+    let local = Vec.filled(f.regs.to_u64(),undef)
+    local[1] = opt_emit(mut g,b,OptNode { op:.Environment, x:fnref })
+    local[2] = if f.kind is .Arrow && rt.units[f.unit].tree.is_module { undef }
+        else if f.kind is .Arrow || (!f.strict && bare) { opt_const(mut g,b,rt.intrinsics[budget.realm*INTRINSICS+P_GLOBAL]) }
+        else if bare { undef } else { receiver }
+    local[3] = target
+    let out = opt_path(mut g,mut budget,rt,fb,obs.number,f.start,move local,argv,depth)
+    OptResult { value:out.value, calls:out.calls+1 }
+}
+
+priv fn opt_expand(mut g:OptGraph,b:u32,rt:Runtime,d:BaselineOp,state:u32,
+        mut r:Vec<u32>,obs:OptObservation,fb:OptFeedback) -> bool {
+    if d.op == INVOKE || obs.number >= rt.funcs.len() { return false }
+    let save = g.nodes.len()
+    let count = g.blocks[b].code.len()
+    let poly = g.poly.len()
+    let budget = OptBudget { state, block:b, realm:rt.units[rt.funcs[g.func].unit].realm }
+    let args = r.slice(d.b.to_u64()+2,d.b.to_u64()+2+d.c.to_u64())
+    let out = opt_expand_body(mut g,mut budget,rt,fb,obs,r[d.b],r[d.b+1],d.op == BARE_CALL,args,1)
+    if out.value == NIL || out.calls > 8 {
+        g.nodes.truncate(save)
+        g.blocks[b].code.truncate(count)
+        g.poly.truncate(poly)
+        return false
+    }
+    let _ = opt_emit(mut g,b,OptNode { op:.Room, rep:.Effect, state, imm:budget.slots, bits:out.calls.to_u64() })
+    let _ = opt_emit(mut g,b,OptNode { op:.Enter, rep:.Effect, state, bits:out.calls.to_u64() })
+    if d.op == BARE_CALL { r[d.b+1] = opt_const(mut g,b,UNDEFINED) }
+    r[d.a] = out.value
+    g.inlined += out.calls
+    true
+}

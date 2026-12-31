@@ -65,12 +65,14 @@ priv fn opt_pick(mut rt:Runtime,frame:Frame,ptr:u64,hot:bool,entry:u64) -> u64 n
     defer { rt.tier[0][50] += std.perf.now_ns()-started }
     rt.tier[0][51] += 1
     let feedback = opt_feedback(rt)
-    let g = opt_build(rt,frame.func,feedback,pc)
+    let g = opt_build(rt,frame.func,feedback,pc,pc != f.start && !force)
     if g.blocks.is_empty() { return ptr }
     if rt.tier[0][58] != 0 {
         for i in 0..g.poly.len() { for k in 1..4 { g.poly[i].shapes[k] = 0 } }
     }
+    if !force { opt_seed(mut g) }
     opt_optimize(mut g)
+    opt_prune(mut g,rt)
     let plan = if force { opt_compile(g,[],true) } else { opt_compile(g,rt.tier[2]) }
     if plan.ops == 0 || (!force && (plan.loops == 0 || plan.guards == 0)) { return ptr }
     let addr = jsjit.RunGenerated.publish(plan.asm64.bytes)

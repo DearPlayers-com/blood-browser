@@ -17,7 +17,8 @@ priv fn opt_int_component(g: OptGraph, start: u32, positive: bool) -> bool {
             for p in g.blocks[n.block].pred {
                 if g.blocks[p].rank != NIL { todo.push(g.blocks[p].out[n.imm]) }
             }
-        } else if n.op is .Constant {
+        } else if n.op is .Select { todo.push(n.y); todo.push(n.z) }
+        else if n.op is .Constant {
             let c = Value { bits:n.bits }
             if !c.is_int() || (positive && c.as_int() < 0) { return false }
             seed = true
@@ -64,7 +65,7 @@ priv fn opt_refine(mut g: OptGraph) {
     for i in 0..g.nodes.len() {
         let n = g.nodes[i]
         if n.dead { continue }
-        if n.op is .Int && g.nodes[n.x].op is .Phi && opt_int_component(g,n.x,false) {
+        if n.op is .Int && (g.nodes[n.x].op is .Phi | .Select) && opt_int_component(g,n.x,false) {
             g.nodes[i].op = .Unbox
             g.nodes[i].state = NIL
             g.nodes[i].y = NIL
@@ -101,4 +102,58 @@ priv fn opt_pairs(mut g: OptGraph) {
             prev = id
         }
     }
+}
+
+/// Transfer signed inequalities into the arms of a conditional value.
+/// One subject is sufficient for nested interval tests; losing a subject
+/// merely gives the conservative full range on that path.
+priv fn opt_choice_range(g:OptGraph,id:u32,key:u32,lo:i64,hi:i64,depth:u32) -> (bool,i64,i64) {
+    let n = g.nodes[id]
+    if n.op is .Constant {
+        let c = Value { bits:n.bits }
+        let v = c.as_int().to_i64()
+        return (c.is_int(),v,v)
+    }
+    if n.op is .Box && g.nodes[n.x].rep is .I32 {
+        let v = g.nodes[n.x]
+        if n.x == key { return (true,std.num.max(v.lo,lo),std.num.min(v.hi,hi)) }
+        return (true,v.lo,v.hi)
+    }
+    if !(n.op is .Select) || depth >= 8 { return (false,0,0) }
+    let cmp = g.nodes[n.x]
+    let subject = key
+    let l = lo
+    let h = hi
+    let yesLo = l
+    let yesHi = h
+    let noLo = l
+    let noHi = h
+    if cmp.op is .Compare && cmp.imm >= 16 && g.nodes[cmp.x].rep is .I32 {
+        subject = cmp.x
+        if key != subject {
+            l = g.nodes[subject].lo
+            h = g.nodes[subject].hi
+            yesLo = l
+            noLo = l
+            yesHi = h
+            noHi = h
+        }
+        let r = g.nodes[cmp.y]
+        if cmp.imm == 16 {
+            yesHi = std.num.min(h,r.hi-1)
+            noLo = std.num.max(l,r.lo)
+        } else if cmp.imm == 17 {
+            yesHi = std.num.min(h,r.hi)
+            noLo = std.num.max(l,r.lo+1)
+        } else if cmp.imm == 18 {
+            yesLo = std.num.max(l,r.lo+1)
+            noHi = std.num.min(h,r.hi)
+        } else {
+            yesLo = std.num.max(l,r.lo)
+            noHi = std.num.min(h,r.hi-1)
+        }
+    }
+    let (a,x,y) = opt_choice_range(g,n.y,subject,yesLo,yesHi,depth+1)
+    let (b,u,v) = opt_choice_range(g,n.z,subject,noLo,noHi,depth+1)
+    (a && b,std.num.min(x,u),std.num.max(y,v))
 }

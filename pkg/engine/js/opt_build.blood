@@ -158,7 +158,7 @@ priv fn opt_edge(mut g: OptGraph, b: u32, to: u32, jump: bool) {
 
 /// Input is an already compiled Func index. The graph is valid only for
 /// this unit/code generation. Switch payload words are never decoded.
-pub fn opt_build(rt: Runtime, func: u32, feedback: OptFeedback, start: u32 = NIL) -> OptGraph {
+pub fn opt_build(rt: Runtime, func: u32, feedback: OptFeedback, start: u32 = NIL, loop_only:bool = false) -> OptGraph {
     let f = rt.funcs[func]
     let g = OptGraph { func, regs:f.regs }
     if f.start == NIL || f.start >= f.end { return move g }
@@ -187,10 +187,21 @@ pub fn opt_build(rt: Runtime, func: u32, feedback: OptFeedback, start: u32 = NIL
     }
     let entry = if start == NIL { f.start } else { start }
     if entry < f.start || entry >= f.end || map[entry-f.start] == NIL { return OptGraph { func, regs:f.regs } }
+    let limit = f.end
+    if loop_only {
+        for block in g.blocks {
+            let d = decode_base(rt,block.pc)
+            if block.pc >= entry && (opt_cond(d.op) || d.op == JMP) && d.b == entry {
+                limit = block.pc
+                break
+            }
+        }
+    }
     g.blocks[0].pc = entry
     opt_edge(mut g,0,map[entry-f.start],false)
     for i in 1..g.blocks.len() {
         let b = i.to_u32()
+        if loop_only && (g.blocks[b].pc < entry || g.blocks[b].pc > limit) { continue }
         let d = decode_base(rt,g.blocks[b].pc)
         if d.op == JMP || opt_cond(d.op) {
             if d.b >= f.start && d.b < f.end && map[d.b-f.start] != NIL {
@@ -216,7 +227,9 @@ pub fn opt_build(rt: Runtime, func: u32, feedback: OptFeedback, start: u32 = NIL
         if b != 0 {
             let at = g.blocks[b].pc
             let state = opt_save(mut g,func,at,r)
-            opt_lower(mut g,b,rt,decode_base(rt,at),state,mut r,feedback)
+            if loop_only && (at < entry || at > limit) {
+                let _ = opt_emit(mut g,b,OptNode { op:.Generic, rep:.Effect, state, imm:NIL })
+            } else { opt_lower(mut g,b,rt,decode_base(rt,at),state,mut r,feedback) }
         }
         g.blocks[b].out = move r
         let count = 0u32

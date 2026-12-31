@@ -8,7 +8,7 @@ pub enum OptRep { Tagged, I32, F64, Bool, Ref, Effect }
 pub enum OptOp {
     Input, Phi, Constant, Argument, Environment, Box, Unbox,
     Int, IntPair, Number, Shape, Poly, Callee, Dense, Bounds, Present, Epoch, Room,
-    Checked, Arithmetic, Compare, Length, Capacity, Elements, Element, WriteElement,
+    Checked, Arithmetic, Compare, Select, Length, Capacity, Elements, Element, WriteElement,
     Slot, WriteSlot, Holder, Scope, Call, Generic, Branch, Return, Enter
 }
 
@@ -66,6 +66,7 @@ pub struct OptGraph {
     pub states: Vec<OptState> = []
     pub order: Vec<u32> = []
     pub poly: Vec<Site> = []
+    pub native_maps: bool = false
     pub inlined: u32 = 0
 }
 

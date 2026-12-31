@@ -1,0 +1,113 @@
+namespace js
+
+/// Backwards bytecode liveness for native exits only. Retain the ABI
+/// prefix, unmodelled reads, call windows and exception continuations.
+/// Bits not needed at an exit may stay in their original VM homes.
+priv fn opt_bit(r:u32) -> u64 {
+    if r < 64 { 1u64 << r.to_u64() } else { ~0u64 }
+}
+
+priv fn opt_live_before(d:BaselineOp,out:u64) -> u64 {
+    let op = d.op
+    let a = opt_bit(d.a)
+    let b = opt_bit(d.b)
+    let c = d.c
+    let rest = out & ~a
+    if op == RET { return a }
+    if op == MOV || op == GET || op == UPDATE || op == AS_NUM { return rest | b }
+    if op == LOAD || op == ARG { return rest }
+    if op == SCOPED { return rest | 2 }
+    if op == PUT { return out | a | b }
+    if op == INDEX { return rest | b | opt_bit(c) }
+    if op == SETINDEX { return out | a | b | opt_bit(c) }
+    if op == JMP || op == NATIVE_LOOP || op == NATIVE_MASK || op == NATIVE_ITER || op == LOOP_ENV { return out }
+    if op == STEP_LOCAL || op == JEMPTY || (op >= JF && op <= JDEF) { return out | a }
+    if (op >= BIN && op < UN) || op == JFCMP || op == LOOP_LT || op == LOOP_GT {
+        let rhs = if c < 128 { opt_bit(c) } else if c >= 0x8000_0000 && c != NIL { opt_bit(c&0x7fff_ffff) } else { 0u64 }
+        return if op >= BIN && op < UN { rest | b | rhs } else { out | a | rhs }
+    }
+    ~0u64
+}
+
+priv fn opt_prune(mut g:OptGraph,rt:Runtime) {
+    if g.regs > 64 || g.blocks.len() < 2 { return }
+    let f = rt.funcs[g.func]
+    let mask = Vec.filled((f.end-f.start).to_u64(),0u64)
+    let pcs:Vec<u32> = []
+    let pc = f.start
+    while pc < f.end {
+        let d = decode_base(rt,pc)
+        if d.op == SWITCH || d.op == TRY || d.op == FINALLY || d.op == RESUME { return }
+        pcs.push(pc)
+        pc = d.next
+    }
+    loop {
+        let changed = false
+        let j = pcs.len()
+        while j > 0 {
+            j -= 1
+            let at = pcs[j]
+            let d = decode_base(rt,at)
+            let out = if d.next < f.end && d.op != JMP { mask[d.next-f.start] } else { 0u64 }
+            if d.op == JMP || opt_cond(d.op) {
+                if d.b < f.start || d.b >= f.end { return }
+                out |= mask[d.b-f.start]
+            }
+            let bits = opt_live_before(d,out) | 31
+            if bits != mask[at-f.start] { mask[at-f.start] = bits; changed = true }
+        }
+        if !changed { break }
+    }
+    for i in 0..g.states.len() {
+        if g.states[i].parent != NIL || g.states[i].args != 0 || g.states[i].pc >= f.end { continue }
+        let bits = mask[g.states[i].pc-f.start]
+        for r in 5u32..f.regs {
+            if bits & opt_bit(r) == 0 { g.states[i].regs[r] = r }
+        }
+    }
+    // Preserve the actual edge sources for every phi. Poll stubs use
+    // the pre-branch state rather than a post-branch register map.
+    // Consume a signed comparison directly in the branch. If it has
+    // other uses they still keep the ordinary boolean definition alive.
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        if n.dead || !(n.op is .Branch) || n.x == NIL { continue }
+        let cmp = g.nodes[n.x]
+        if cmp.op is .Compare && g.nodes[cmp.x].rep is .I32 {
+            g.nodes[i].bits = cmp.imm.to_u64()
+            g.nodes[i].x = cmp.x
+            g.nodes[i].y = cmp.y
+        }
+    }
+    opt_dead(mut g,true)
+}
+
+/// Entering at a header bypasses the normal prologue. A typed backedge
+/// provides a guess, never a proof, about the OSR register. Check that
+/// register once at entry before treating the whole phi as numeric.
+priv fn opt_seed(mut g:OptGraph) {
+    let h = g.blocks[0].next
+    if h == NIL || g.blocks[h].pred.len() != 2 || g.blocks[h].pred[0] != 0 { return }
+    let p = g.blocks[h].pred[1]
+    if g.blocks[p].rank == NIL { return }
+    let input = g.blocks[0].out.clone()
+    let state = opt_save(mut g,g.func,g.blocks[0].pc,input)
+    for i in 0..g.blocks[h].code.len() {
+        let n = g.nodes[g.blocks[h].code[i]]
+        if !(n.op is .Phi) { continue }
+        let edge = g.nodes[g.blocks[p].out[n.imm]]
+        if !(edge.op is .Box) { continue }
+        let rep = g.nodes[edge.x].rep
+        if !(rep is .I32 | .F64) { continue }
+        // Never speculate on scratch slots that are only present in
+        // reconstruction maps; they need not even contain live JS values.
+        let phi = g.blocks[h].code[i]
+        let needed = false
+        for use in g.nodes {
+            if use.x == phi && ((use.op is .Int && rep is .I32) || (use.op is .Number && rep is .F64)) { needed = true; break }
+        }
+        if !needed { continue }
+        let v = opt_emit(mut g,0,OptNode { op:if rep is .I32 { .Int } else { .Number }, rep,x:input[n.imm],state })
+        g.blocks[0].out[n.imm] = opt_box(mut g,0,v)
+    }
+}
