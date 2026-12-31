@@ -15,7 +15,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     defer rt.close()
     rt.set_deadline(std.perf.now_ns()+15000000000)
     rt.set_heap_limit(536870912)
-    let m = rt.add_mod(js.NativeMod { f: clock })
+    let m = rt.add_mod(js.NativeMod.Custom(clock))
     rt.define_global("__clock",rt.new_native(m,0,"clock",0))
     let inputs = rt.new_array([])
     rt.define_global("__bin",inputs)

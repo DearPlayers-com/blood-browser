@@ -88,7 +88,7 @@ test "JSON natives: source ranges, duplicate keys, well-formed quoting, array ho
     defer rt.close()
     let json = rt.get_str(rt.global(), "JSON")?
     let s = rt.str("{\"a\":5,\"a\":[1e+2,\"\\ud800\",true],\"__proto__\":null}")
-    let m = rt.add_mod(NativeMod { f: source_reviver })
+    let m = rt.add_mod(NativeMod.Custom(source_reviver))
     let reviver = rt.new_native(m, 0, "source", 3)
     let obj = num_method(mut rt, json, "parse", [s, reviver])?
     let result = num_method(mut rt, json, "stringify", [obj])?

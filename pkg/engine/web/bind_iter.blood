@@ -23,12 +23,10 @@ priv fn pair(mut rt: js.Runtime, row: u32, owner: js.Value, pos: u32) -> bool fa
     rt.ret != js.EMPTY
 }
 
-pub fn call_iter(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn call_iter(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     rt.ret = iterate(mut rt, a, id) catch { js.Throw { v } => { return rt.threw(v) } }
     true
-    }
 }
 
 priv fn iterate(mut rt: js.Runtime, a: js.Args, id: u32) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

@@ -68,7 +68,7 @@ test "set operations use smaller collection order and ignore duplicate keys" {
     assert set_op(mut rt, SET_DISJOINT, y, x)? == FALSE
     let d = set_op(mut rt, SET_SYMMETRIC, x, y)?
     assert ordered_size(rt, d) == 1 && ordered_find(mut rt, d, NULL) != 0
-    let m = rt.add_mod(NativeMod { f: echo_dispatch })
+    let m = rt.add_mod(NativeMod.Custom(echo_dispatch))
     let cb = rt.new_native(m, 0, "identity", 1)
     let grouped = group_items(mut rt, b, cb, true)?
     let group = rt.invoke(grouped, js.sym.GET, [TRUE])?

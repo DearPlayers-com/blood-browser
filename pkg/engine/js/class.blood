@@ -218,8 +218,7 @@ priv fn default_ctor(mut rt: Runtime, a: Args) -> Value needs { jsjit.RunGenerat
     obj
 }
 
-priv fn class_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn class_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let result = try {
         if id == 0 { default_ctor(mut rt, a)? }
@@ -230,7 +229,6 @@ priv fn class_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
     } catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = if id == 2 { UNDEFINED } else { result }
     true
-    }
 }
 
 priv fn property_name(mut rt: Runtime, key: Key) -> Value {

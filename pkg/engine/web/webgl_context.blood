@@ -60,7 +60,7 @@ priv fn gl_report(mut rt: js.Runtime, settings: webgl.Attributes) -> js.Value {
 /// before acquiring a canvas. Only install lazy global property hooks here;
 /// no GL classes, state, surfaces or compiler until actually requested.
 priv fn gl_names(mut rt: js.Runtime) {
-    let m = rt.add_mod(js.NativeMod { f:gl_dispatch })
+    let m = rt.add_mod(js.NativeMod.Gl)
     rt.host.bindings.singletons.insert(64999,js.Value.int(m.to_i32()))
     for id in 9u32..11 {
         let name = GL_TYPES[id]
@@ -72,16 +72,14 @@ priv fn gl_names(mut rt: js.Runtime) {
 }
 priv fn gl_module(mut rt: js.Runtime) -> u32 {
     if rt.host.bindings.singletons.lookup(64999) is .Some(m) { return m.ix() }
-    let mod_id = rt.add_mod(js.NativeMod { f:gl_dispatch })
+    let mod_id = rt.add_mod(js.NativeMod.Gl)
     rt.host.bindings.singletons.insert(64999,js.Value.int(mod_id.to_i32()))
     mod_id
 }
-priv fn gl_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn gl_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base,argc }
     rt.ret = gl_native(mut rt,id,a) catch { js.Throw { v } => return rt.threw(v) }
     true
-    }
 }
 priv fn gl_prototype(mut rt: js.Runtime, id: u32) -> js.Value {
     sync_world(mut rt)

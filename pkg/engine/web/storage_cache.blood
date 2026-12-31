@@ -284,7 +284,7 @@ priv fn cache_step(mut rt: js.Runtime, dest: js.Value, stage: js.Value, list: js
     let v = rt.get(list, js.Key.index(i))?
     let req = Handle { ix: unwrap(rt, v).ix }
     let p = WindowOrWorkerGlobalScope_fetch(mut rt, .Request(req), RequestInit {})?
-    if rt.host.platform.realm.task_mod == NO_SLOT { rt.host.platform.realm.task_mod = rt.add_mod(js.NativeMod { f: win_run_job }) }
+    if rt.host.platform.realm.task_mod == NO_SLOT { rt.host.platform.realm.task_mod = rt.add_mod(js.NativeMod.WinRunJob) }
     let cb = rt.new_native_with(rt.host.platform.realm.task_mod, 9, "", 1, [dest, stage, list, js.Value.uint(i.to_u64())])
     rt.then(p, cb, js.UNDEFINED)
 }

@@ -2,7 +2,7 @@ namespace js
 
 /// Operation numbers 0..31 on Map, +32 on Set, +64 on WeakMap, +96 on WeakSet.
 priv fn install_lib(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: collection_dispatch })
+    let m = rt.add_mod(NativeMod.Collection)
     install_collection(mut rt, m, "Map", 0)
     install_collection(mut rt, m, "Set", 32)
     install_set_ops(mut rt, m)
@@ -62,14 +62,12 @@ priv fn install_collection(mut rt: Runtime, m: u32, name: str, offset: u32) {
     rt.set_intrinsic(if set { F_SET_ITERATOR_NEXT } else { F_MAP_ITERATOR_NEXT }, next)
 }
 
-priv fn collection_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn collection_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = collection_call(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
     }
     rt.ret = result
     true
-    }
 }
 
 priv fn add_collection_item(mut rt: Runtime, o: Value, adder: Value, item: Value, set: bool) needs { jsjit.RunGenerated } fails { Throw } {

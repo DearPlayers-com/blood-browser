@@ -251,7 +251,7 @@ priv fn fetch_graph(mut rt: Runtime, url: str, json: bool, entry: Option<view st
 
 priv fn load_graph(mut rt: Runtime, url: str, json: bool, entry: Option<view str>, inline: bool) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     if rt.modules.dispatcher == NIL {
-        let m = rt.add_mod(NativeMod { f: module_dispatch })
+        let m = rt.add_mod(NativeMod.Module)
         rt.modules.dispatcher = m
     }
     let first = rt.modules.entries.len()
@@ -477,8 +477,7 @@ priv fn instantiate(mut rt: Runtime, id: u32) needs { jsjit.RunGenerated } fails
     }
 }
 
-priv fn module_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn module_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let f = rt.callee(a)
     let obj = rt.hidden(f, 2)
@@ -521,7 +520,6 @@ priv fn module_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool 
         rt.ret = result
     } else { rt.ret = obj }
     true
-    }
 }
 
 priv fn execute_module(mut rt: Runtime, id: u32) needs { jsjit.RunGenerated } {
@@ -669,7 +667,7 @@ priv fn schedule_import(mut rt: Runtime, unit: u32, x: Value, options: Value, ph
     let referrer = rt.modules.referrers.get(unit) ?? unit
     let .Some(url) = resolve_import(rt, referrer, name) else { fail rt.type_error("Failed to resolve module specifier '$name'") }
     if rt.modules.dispatcher == NIL {
-        let m = rt.add_mod(NativeMod { f: module_dispatch })
+        let m = rt.add_mod(NativeMod.Module)
         rt.modules.dispatcher = m
     }
     let address = rt.str(url)

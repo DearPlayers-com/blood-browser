@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_disposable(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: disposable_dispatch })
+    let m = rt.add_mod(NativeMod.Disposable)
     for offset in [0u32, 8u32] {
         let sync = offset == 0
         let p = rt.proto(if sync { P_DISPOSABLE_STACK } else { P_ASYNC_DISPOSABLE_STACK })
@@ -22,14 +22,12 @@ priv fn install_disposable(mut rt: Runtime) {
     }
 }
 
-priv fn disposable_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn disposable_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = disposable(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
     }
     rt.ret = result
     true
-    }
 }
 
 priv fn suppress_disposal(mut rt: Runtime, next: Value, previous: Value) -> Value needs { jsjit.RunGenerated } {

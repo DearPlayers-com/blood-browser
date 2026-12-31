@@ -76,7 +76,7 @@ pub fn ReadableStreamBYOBRequest.trace(r: ReadableStreamBYOBRequest, mut m: Trac
 priv fn stream_native(mut rt: js.Runtime, id: u32, state: [js.Value]) -> js.Value {
     let doc = rt.host.at
     let m = if rt.host.network.modules.lookup(doc) is .Some(m) { m } else {
-        let next = rt.add_mod(js.NativeMod { f: stream_dispatch })
+        let next = rt.add_mod(js.NativeMod.Stream)
         rt.host.network.modules.insert(doc,next)
         next
     }
@@ -84,8 +84,7 @@ priv fn stream_native(mut rt: js.Runtime, id: u32, state: [js.Value]) -> js.Valu
     rt.new_native_with(m,id,name,if id is 23 | 25 { 0 } else { 1 },state)
 }
 
-priv fn stream_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn stream_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base,argc }
     let callee = rt.callee(a)
     let obj = if id is 25 | 26 { rt.this(a) } else { rt.hidden(callee,2) }
@@ -94,7 +93,6 @@ priv fn stream_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bo
     let result = stream_callback(mut rt,id,callee,obj,arg) catch { js.Throw { v } => return rt.threw(v) }
     rt.ret = result
     true
-    }
 }
 
 priv fn stream_callback(mut rt: js.Runtime, id: u32, callback: js.Value, obj: js.Value, arg: js.Value) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

@@ -6,7 +6,7 @@ priv const TEXT_ENCODER: u32 = 91
 priv const TEXT_DECODER: u32 = 92
 
 priv fn install_text_codecs(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: codec_dispatch })
+    let m = rt.add_mod(NativeMod.Codec)
     for i in 0u32..2 {
         let p = rt.new_object()
         let name = if i == 0 { "TextEncoder" } else { "TextDecoder" }
@@ -29,12 +29,10 @@ priv fn install_text_codecs(mut rt: Runtime) {
     }
 }
 
-priv fn codec_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn codec_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = codec_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn codec_option(mut rt: Runtime, opts: Value, name: str) -> bool needs { jsjit.RunGenerated } fails { Throw } {

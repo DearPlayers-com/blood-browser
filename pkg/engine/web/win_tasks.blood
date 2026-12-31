@@ -4,7 +4,7 @@ namespace web
 /// between a task's creation and its delivery.
 priv fn win_job(mut rt: js.Runtime, id: u32, state: [js.Value], delay: u32) {
     if rt.host.platform.realm.task_mod == NO_SLOT {
-        let m = rt.add_mod(js.NativeMod { f: win_run_job })
+        let m = rt.add_mod(js.NativeMod.WinRunJob)
         rt.host.platform.realm.task_mod = m
     }
     let job = rt.new_native_with(rt.host.platform.realm.task_mod, id, "", 0, state)
@@ -25,8 +25,7 @@ priv fn platform_task(mut rt: js.Runtime, handle: u32) needs { jsjit.RunGenerate
     let _ = rt.call(job, js.UNDEFINED, [])?
 }
 
-priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let f = rt.callee(js.Args { base, argc })
     if id == 10 { pbkdf_step(mut rt,f); rt.ret = js.UNDEFINED; return true }
     if id == 25 { screen_turn(mut rt); rt.ret = js.UNDEFINED; return true }
@@ -59,7 +58,6 @@ priv fn win_run_job(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     win_deliver(mut rt, id, f) catch { js.Throw { v } => return rt.threw(v) }
     rt.ret = js.UNDEFINED
     true
-    }
 }
 
 priv fn win_deliver(mut rt: js.Runtime, id: u32, f: js.Value) needs { jsjit.RunGenerated } fails { js.Throw } {

@@ -24,7 +24,7 @@ pub fn Page.addon_worker(mut p:Page, id:str, url:str, source:str, module:bool) n
 }
 
 priv fn addon_globals(mut rt:js.Runtime, id:str) {
-    let m = rt.add_mod(js.NativeMod { f:addon_call })
+    let m = rt.add_mod(js.NativeMod.AddonCall)
     let chrome = rt.new_object()
     let runtime = rt.new_object()
     win_text(mut rt,runtime,"id",id)
@@ -43,8 +43,7 @@ priv fn addon_globals(mut rt:js.Runtime, id:str) {
     rt.define_global("chrome",chrome)
 }
 
-priv fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base,argc }
     let item = rt.arg(a,0)
     rt.ret = js.UNDEFINED
@@ -70,7 +69,6 @@ priv fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool {
         rt.host.platform.realm.addon_clicks.push(r)
     }
     true
-    }
 }
 
 pub fn Page.addon_clicked(mut p:Page, url:str, tab:u32) needs { jsjit.RunGenerated } {

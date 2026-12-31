@@ -47,7 +47,7 @@ priv fn run_case(parts: Vec<str>, mut port: Option<jsjit.Port>) -> str needs { j
     let rt = js.Runtime.new()?
     defer rt.close()
     rt.host.attach_jit(std.mem.replace(mut port, .None))
-    let m = rt.add_mod(js.NativeMod { f: print_mod })
+    let m = rt.add_mod(js.NativeMod.Custom(print_mod))
     let printer = rt.new_native_with(m, 0, "print", 1, [js.UNDEFINED])
     rt.define_global("print", printer)
     let _ = harness(mut rt)
@@ -176,8 +176,8 @@ priv fn run_tests() -> u8 needs { jsjit.RunGenerated, std.sys.Env, std.sys.Fs, s
 
 priv fn harness(mut rt: js.Runtime) -> js.Value {
     let host = rt.new_object()
-    let detach = rt.add_mod(js.NativeMod { f: detach_mod })
-    let api = rt.add_mod(js.NativeMod { f: harness_mod })
+    let detach = rt.add_mod(js.NativeMod.Custom(detach_mod))
+    let api = rt.add_mod(js.NativeMod.Custom(harness_mod))
     rt.install(host, detach, [js.Def { name: "detachArrayBuffer", id: 0, len: 1 }])
     rt.install(host, api, [
         js.Def { name: "createRealm", id: 0 }

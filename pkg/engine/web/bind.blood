@@ -280,8 +280,7 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
     if unscopables.is_object() { rt.define_flags(p, js.sym.AT_UNSCOPABLES, unscopables, js.CONFIGURABLE) }
 }
 
-pub fn call_ctor(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn call_ctor(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     if id >= 0xc000 {
         web.sync_world(mut rt)
         let f = web.FACTORIES[id & 0x1fff]
@@ -321,7 +320,6 @@ pub fn call_ctor(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     }
     let e = illegal_constructor(mut rt, cls)
     rt.threw(e.v)
-    }
 }
 
 pub fn illegal_constructor(mut rt: js.Runtime, cls: u16) -> js.Throw needs { jsjit.RunGenerated } {

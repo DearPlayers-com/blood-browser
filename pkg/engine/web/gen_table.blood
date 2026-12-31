@@ -1242,38 +1242,38 @@ pub fn member_at(area: u8, i: u32) -> web.Member {
     }
 }
 
-/// The dispatcher of a module: the high half of a native reference.
-pub fn module_fn(m: u32) -> js.NativeMod {
+/// Dispatch by IDL area without erasing the ambient service row.
+pub fn invoke_binding(m: u32, mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     match m {
-        1 => js.NativeMod { f: web.bind.call_reflect }
-        2 => js.NativeMod { f: web.bind.call_handler }
-        3 => js.NativeMod { f: web.bind.call_iter }
-        4 => js.NativeMod { f: web.gen.call_animations }
-        5 => js.NativeMod { f: web.gen.call_canvas }
-        6 => js.NativeMod { f: web.gen.call_crypto }
-        7 => js.NativeMod { f: web.gen.call_cssom }
-        8 => js.NativeMod { f: web.gen.call_device }
-        9 => js.NativeMod { f: web.gen.call_document }
-        10 => js.NativeMod { f: web.gen.call_dom }
-        11 => js.NativeMod { f: web.gen.call_events }
-        12 => js.NativeMod { f: web.gen.call_fetch }
-        13 => js.NativeMod { f: web.gen.call_fileapi }
-        14 => js.NativeMod { f: web.gen.call_geometry }
-        15 => js.NativeMod { f: web.gen.call_html }
-        16 => js.NativeMod { f: web.gen.call_navigation }
-        17 => js.NativeMod { f: web.gen.call_observers }
-        18 => js.NativeMod { f: web.gen.call_performance }
-        19 => js.NativeMod { f: web.gen.call_storage }
-        20 => js.NativeMod { f: web.gen.call_streams }
-        21 => js.NativeMod { f: web.gen.call_svg }
-        22 => js.NativeMod { f: web.gen.call_typedom }
-        23 => js.NativeMod { f: web.gen.call_url }
-        24 => js.NativeMod { f: web.gen.call_webaudio }
-        25 => js.NativeMod { f: web.gen.call_websockets }
-        26 => js.NativeMod { f: web.gen.call_window }
-        27 => js.NativeMod { f: web.gen.call_workers }
-        28 => js.NativeMod { f: web.gen.call_xhr }
-        _ => js.NativeMod { f: web.bind.call_ctor }
+        1 => web.bind.call_reflect(mut rt, id, base, argc)
+        2 => web.bind.call_handler(mut rt, id, base, argc)
+        3 => web.bind.call_iter(mut rt, id, base, argc)
+        4 => web.gen.call_animations(mut rt, id, base, argc)
+        5 => web.gen.call_canvas(mut rt, id, base, argc)
+        6 => web.gen.call_crypto(mut rt, id, base, argc)
+        7 => web.gen.call_cssom(mut rt, id, base, argc)
+        8 => web.gen.call_device(mut rt, id, base, argc)
+        9 => web.gen.call_document(mut rt, id, base, argc)
+        10 => web.gen.call_dom(mut rt, id, base, argc)
+        11 => web.gen.call_events(mut rt, id, base, argc)
+        12 => web.gen.call_fetch(mut rt, id, base, argc)
+        13 => web.gen.call_fileapi(mut rt, id, base, argc)
+        14 => web.gen.call_geometry(mut rt, id, base, argc)
+        15 => web.gen.call_html(mut rt, id, base, argc)
+        16 => web.gen.call_navigation(mut rt, id, base, argc)
+        17 => web.gen.call_observers(mut rt, id, base, argc)
+        18 => web.gen.call_performance(mut rt, id, base, argc)
+        19 => web.gen.call_storage(mut rt, id, base, argc)
+        20 => web.gen.call_streams(mut rt, id, base, argc)
+        21 => web.gen.call_svg(mut rt, id, base, argc)
+        22 => web.gen.call_typedom(mut rt, id, base, argc)
+        23 => web.gen.call_url(mut rt, id, base, argc)
+        24 => web.gen.call_webaudio(mut rt, id, base, argc)
+        25 => web.gen.call_websockets(mut rt, id, base, argc)
+        26 => web.gen.call_window(mut rt, id, base, argc)
+        27 => web.gen.call_workers(mut rt, id, base, argc)
+        28 => web.gen.call_xhr(mut rt, id, base, argc)
+        _ => web.bind.call_ctor(mut rt, id, base, argc)
     }
 }
 

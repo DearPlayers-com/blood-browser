@@ -112,7 +112,7 @@ priv fn peer_window(mut rt: js.Runtime, doc: u32) -> js.Value needs { jsjit.RunG
 priv fn peer_module(mut rt: js.Runtime) -> u32 {
     let doc = rt.host.at
     if rt.host.html_api.bridge.modules.lookup(doc) is .Some(m) { return m }
-    let m = rt.add_mod(js.NativeMod { f: peer_dispatch })
+    let m = rt.add_mod(js.NativeMod.Peer)
     rt.host.html_api.bridge.modules.insert(doc, m)
     m
 }
@@ -166,8 +166,7 @@ priv fn peer_handler(mut rt: js.Runtime, m: u32) -> js.Value {
     handler
 }
 
-priv fn peer_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn peer_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     if id == 30 { rt.ret = js.UNDEFINED; return true }
     let a = js.Args { base, argc }
     if id < 13 {
@@ -190,7 +189,6 @@ priv fn peer_dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool
     }
     rt.ret = js.UNDEFINED
     true
-    }
 }
 
 priv fn peer_op(mut rt: js.Runtime, id: u32, index: u32, a: js.Args) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_uri_functions(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: uri_dispatch })
+    let m = rt.add_mod(NativeMod.Uri)
     rt.install(rt.global(), m, [
         Def { name: "encodeURI", id: 0, len: 1 }
         Def { name: "encodeURIComponent", id: 1, len: 1 }
@@ -10,13 +10,11 @@ priv fn install_uri_functions(mut rt: Runtime) {
     ])
 }
 
-priv fn uri_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn uri_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = rt.arg(Args { base, argc }, 0)
     let result = uri_transform(mut rt, id, v) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn uri_invalid(mut rt: Runtime) -> Throw needs { jsjit.RunGenerated } {

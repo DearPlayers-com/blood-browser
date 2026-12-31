@@ -4,7 +4,7 @@ priv const CLASSES: [str;9] = ["Module","Instance","Memory","Table","Global","Ta
 priv const KINDS: [str;5] = ["function","table","memory","global","tag"]
 
 pub fn install(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(js.NativeMod { f: dispatch })
+    let m = rt.add_mod(js.NativeMod.Wasm)
     let ns = rt.new_object()
     rt.set_tag(ns,"WebAssembly")
     let protos: Vec<js.Value> = []
@@ -57,13 +57,11 @@ pub fn install(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
     rt.define_global("WebAssembly",ns)
 }
 
-priv fn dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn dispatch(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     let v = api(mut rt,id,a) catch { js.Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn value_type(mut rt: js.Runtime, v: js.Value) -> u8 needs { jsjit.RunGenerated } fails { js.Throw } {

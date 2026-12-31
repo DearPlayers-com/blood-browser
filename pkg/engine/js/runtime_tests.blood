@@ -77,7 +77,7 @@ test "Promise jobs survive GC, assimilate thenables once, and handle rejection" 
     provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
-    let m = rt.add_mod(NativeMod { f: echo_dispatch })
+    let m = rt.add_mod(NativeMod.Custom(echo_dispatch))
     let yes = rt.new_native(m, 0, "echo", 1)
     let thenable = rt.new_object()
     let f = rt.new_native(m, 1, "then", 2)
@@ -104,7 +104,7 @@ priv const POINT: [Def; 2] = [
 ]
 
 priv fn install_point(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: point_mod })
+    let m = rt.add_mod(NativeMod.Custom(point_mod))
     let proto = rt.new_object()
     rt.install(proto, m, POINT)
     rt.set_tag(proto, "Point")
@@ -161,7 +161,7 @@ test "documented Point module" {
     let s = rt.str("42")
     let o = rt.construct(ctor, [s])?
     assert rt.get_str(o, "x")? == Value.int(42)
-    let m = rt.add_mod(NativeMod { f: echo_dispatch })
+    let m = rt.add_mod(NativeMod.Custom(echo_dispatch))
     let echo = rt.new_native(m, 0, "echo", 1)
     let visit = rt.key("visit")
     let p = rt.invoke(o, visit, [echo])?

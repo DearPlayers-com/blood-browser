@@ -3,7 +3,7 @@ namespace js
 /// Install after the intrinsic prototypes exist, before modules which add
 /// methods on String.prototype or wrap primitive values.
 pub fn install_jsnum(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: numeric_dispatch })
+    let m = rt.add_mod(NativeMod.Numeric)
     let p = rt.new_object_with(rt.proto(P_OBJECT), CLASS_NUMBER, 1)
     rt.set_hidden(p, 0, Value.int(0))
     rt.set_intrinsic(P_NUMBER, p)
@@ -46,12 +46,10 @@ pub fn install_jsnum(mut rt: Runtime) needs { jsjit.RunGenerated } {
     install_shadow(mut rt)
 }
 
-priv fn numeric_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn numeric_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = numeric_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn radix_arg(mut rt: Runtime, v: Value) -> u32 needs { jsjit.RunGenerated } fails { Throw } {

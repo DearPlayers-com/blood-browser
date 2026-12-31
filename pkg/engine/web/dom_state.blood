@@ -224,8 +224,7 @@ priv const JOB_SELECTION: u32 = 2
 priv const JOB_BACKUP: u32 = 3
 priv const JOB_IMAGES: u32 = 4
 
-priv fn dom_natives(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn dom_natives(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     rt.ret = js.UNDEFINED
     match id {
@@ -235,11 +234,10 @@ priv fn dom_natives(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
         _ => custom_native(mut rt, id, a)
     }
     true
-    }
 }
 
 /// Number of the module behind `dom_natives`.
 priv fn dom_module(mut rt: js.Runtime) -> u32 {
-    if rt.host.dom.mod == 0 { rt.host.dom.mod = rt.add_mod(js.NativeMod { f: dom_natives }) + 1 }
+    if rt.host.dom.mod == 0 { rt.host.dom.mod = rt.add_mod(js.NativeMod.DomNatives) + 1 }
     rt.host.dom.mod - 1
 }

@@ -3,17 +3,15 @@
 namespace js
 
 priv fn install_clone(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: clone_dispatch })
+    let m = rt.add_mod(NativeMod.Clone)
     let f = rt.new_native(m, 0, "structuredClone", 1)
     rt.define_global("structuredClone", f)
 }
 
-priv fn clone_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn clone_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = clone_call(mut rt, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn clone_error(mut rt: Runtime) -> Throw needs { jsjit.RunGenerated } {

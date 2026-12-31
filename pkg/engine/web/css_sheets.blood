@@ -920,7 +920,7 @@ pub fn DocumentOrShadowRoot_adopted_style_sheets(mut rt: js.Runtime, this: base.
     let key = (rt.host.at, this.ix)
     if rt.host.cssom.adopted.get_view(key) is .Some(a) { return rt.rooted(a.root) }
     if rt.host.platform.realm.adopted_mod == NO_SLOT {
-        rt.host.platform.realm.adopted_mod = rt.add_mod(js.NativeMod { f: adopted_call })
+        rt.host.platform.realm.adopted_mod = rt.add_mod(js.NativeMod.AdoptedCall)
     }
     let m = rt.host.platform.realm.adopted_mod
     let target = rt.new_array([])
@@ -954,12 +954,10 @@ priv fn adoptable(mut rt: js.Runtime, v: js.Value) -> u32 needs { jsjit.RunGener
     if rt.host.cssom.sheets[id].doc != rt.host.at { fail dom_error(mut rt, "NotAllowedError", "Sharing constructed stylesheets in multiple documents is not allowed") }
     id
 }
-priv fn adopted_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn adopted_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = adopted_trap(mut rt, id, js.Args { base, argc }) catch { js.Throw { v } => return rt.threw(v) }
     rt.ret = v
     true
-    }
 }
 priv fn adopted_trap(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     let node = rt.hidden(rt.callee(a), 2).bits.to_u32()

@@ -1,13 +1,11 @@
 namespace web.bind
 
-pub fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool needs { jsjit.RunGenerated } {
     let result = handle_property(mut rt, op, o, key, v) catch {
         js.Throw { v: e } => { rt.exc = e; return true }
     }
     rt.exc = js.EMPTY
     result
-    }
 }
 
 /// An ordinary own property wins. For non-override objects an inherited property also hides

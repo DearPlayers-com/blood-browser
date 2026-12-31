@@ -41,7 +41,7 @@ test "weakref kept until checkpoint and registry cleanup deferred to jobs" {
     let weak = rt.construct(ctor, [obj])?
     let r = rt.root(weak)
     let reg = rt.get_str(rt.global(), "FinalizationRegistry")?
-    let m = rt.add_mod(NativeMod { f: record_final })
+    let m = rt.add_mod(NativeMod.Custom(record_final))
     let cb = rt.new_native_with(m, 0, "cleanup", 1, [UNDEFINED])
     let registry = rt.construct(reg, [cb])?
     let rr = rt.root(registry)

@@ -227,8 +227,7 @@ priv fn test_credentials(mut rt: js.Runtime, id: u32, arg: js.Value) -> js.Value
     else { get_test_key(mut rt,opts,win,url.host,client)? }
 }
 
-priv fn virtual_auth_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn virtual_auth_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let args = js.Args { base,argc }
     if id == 3 {
         let transport = rt.hidden(rt.callee(args),2)
@@ -243,5 +242,4 @@ priv fn virtual_auth_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
     }
     rt.ret = promise
     true
-    }
 }

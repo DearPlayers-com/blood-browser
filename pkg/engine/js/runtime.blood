@@ -12,7 +12,7 @@
 ///     ]
 ///
 ///     priv fn install_point(mut rt: Runtime) {
-///         let m = rt.add_mod(NativeMod { f: point_mod })
+///         let m = rt.add_mod(NativeMod.Custom(point_mod))
 ///         let proto = rt.new_object()
 ///         rt.install(proto, m, POINT)
 ///         rt.set_tag(proto, "Point")

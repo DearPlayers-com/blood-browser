@@ -16,8 +16,7 @@ pub fn ce_leave(mut rt: js.Runtime, saved: u32) needs { jsjit.RunGenerated } {
     }
 }
 
-pub fn call_reflect(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn call_reflect(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     let i = id >> 1
     let d = web.REFLECTED[i]
@@ -39,7 +38,6 @@ pub fn call_reflect(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     } catch { js.Throw { v } => { return rt.threw(v) } }
     if d.kind == 12 && id & 1 == 0 { cache(mut rt, a, 0x0100_0000 | id) }
     true
-    }
 }
 
 priv fn read_attr(mut rt: js.Runtime, n: base.NodeId, key: base.Atom, d: web.Reflected) -> js.Value needs { jsjit.RunGenerated } {
@@ -94,8 +92,7 @@ priv fn stringify(mut rt: js.Runtime, v: js.Value, d: web.Reflected) -> Option<s
     }
 }
 
-pub fn call_handler(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn call_handler(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     let d = web.HANDLERS[id >> 1]
     let receiver = rt.this(a)
@@ -115,7 +112,6 @@ pub fn call_handler(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
         rt.ret = js.UNDEFINED
     }
     true
-    }
 }
 
 pub fn replace(mut rt: js.Runtime, a: js.Args, name: str) needs { jsjit.RunGenerated } fails { js.Throw } {

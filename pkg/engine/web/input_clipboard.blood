@@ -49,8 +49,7 @@ pub fn ClipboardItem_types(rt: js.Runtime, this: Handle) -> Vec<str> {
     types
 }
 
-priv fn clipboard_native(mut rt: js.Runtime, id: u32, at: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn clipboard_native(mut rt: js.Runtime, id: u32, at: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let args = js.Args { base: at, argc }
     let value = rt.arg(args, 0)
     let ref = unwrap(rt, value)
@@ -65,12 +64,11 @@ priv fn clipboard_native(mut rt: js.Runtime, id: u32, at: u32, argc: u32) -> boo
     let blob = add_blob(mut rt, Blob { data: std.bytes.of_str(text), mime })
     rt.ret = wrap_blob(mut rt, blob)
     true
-    }
 }
 
 priv fn clipboard_continuation(mut rt: js.Runtime, id: u32, name: str) -> js.Value {
     if rt.host.events.clip_module == NO_SLOT {
-        let m = rt.add_mod(js.NativeMod { f: clipboard_native })
+        let m = rt.add_mod(js.NativeMod.ClipboardNative)
         rt.host.events.clip_module = m
     }
     let key = rt.str(name)

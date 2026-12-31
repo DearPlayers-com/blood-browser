@@ -50,7 +50,7 @@ priv fn identity_fetch(mut rt: js.Runtime, url: str, phase: u32, body: str) need
     }
     let p = WindowOrWorkerGlobalScope_fetch(mut rt,.Usv(base.own(url)),init)?
     if rt.host.platform.realm.identity_mod == NO_SLOT {
-        rt.host.platform.realm.identity_mod = rt.add_mod(js.NativeMod { f: identity_callback })
+        rt.host.platform.realm.identity_mod = rt.add_mod(js.NativeMod.IdentityCallback)
     }
     let m = rt.host.platform.realm.identity_mod
     let decode = rt.new_native(m,1,"",1)
@@ -80,12 +80,10 @@ priv fn identity_request(mut rt: js.Runtime, data: js.Value, origin: str) -> js.
     promise
 }
 
-priv fn identity_callback(mut rt: js.Runtime, phase: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn identity_callback(mut rt: js.Runtime, phase: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = rt.arg(js.Args { base,argc },0)
     rt.ret = identity_step(mut rt,phase,v) catch { js.Throw { v } => return rt.threw(v) }
     true
-    }
 }
 
 priv fn identity_step(mut rt: js.Runtime, phase: u32, data: js.Value) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

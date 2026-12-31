@@ -615,7 +615,7 @@ priv fn say_committed(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
 }
 priv fn nav_module(mut rt: js.Runtime) -> u32 {
     if rt.host.platform.realm.task_mod == NO_SLOT {
-        let m = rt.add_mod(js.NativeMod { f: win_run_job })
+        let m = rt.add_mod(js.NativeMod.WinRunJob)
         rt.host.platform.realm.task_mod = m
     }
     rt.host.platform.realm.task_mod

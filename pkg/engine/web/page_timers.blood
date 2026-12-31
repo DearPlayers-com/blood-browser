@@ -3,7 +3,7 @@ namespace web
 
 pub struct Timer { pub cause: Cause = Cause {}, pub ours: bool = false, pub timeout: u64 = std.u64.MAX, pub fn_root: js.Root, pub args: Vec<js.Root>, pub repeat: bool, pub kind: Callback }
 priv fn install_loop(mut rt: js.Runtime, doc: js.Value) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(js.NativeMod { f: loop_call })
+    let m = rt.add_mod(js.NativeMod.LoopCall)
     let g = rt.global()
     rt.install(g, m, [
         js.Def { name: "setTimeout", id: 1, len: 1 }, js.Def { name: "setInterval", id: 2, len: 1 }
@@ -17,12 +17,10 @@ priv fn install_loop(mut rt: js.Runtime, doc: js.Value) needs { jsjit.RunGenerat
     }
 }
 
-priv fn loop_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn loop_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = loop_native(mut rt, id, js.Args { base, argc }) catch { js.Throw { v } => return rt.threw(v) }
     rt.ret = v
     true
-    }
 }
 
 priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

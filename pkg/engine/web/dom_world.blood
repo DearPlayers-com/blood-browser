@@ -279,20 +279,18 @@ priv fn cross(mut rt: js.Runtime, v: js.Value, realm: u32, mut seen: Map<u32, js
 }
 
 priv fn world_module(mut rt: js.Runtime) -> u32 {
-    if rt.host.dom.crossing == 0 { rt.host.dom.crossing = rt.add_mod(js.NativeMod { f: world_native }) }
+    if rt.host.dom.crossing == 0 { rt.host.dom.crossing = rt.add_mod(js.NativeMod.WorldNative) }
     rt.host.dom.crossing
 }
 
 /// The two ends of a promise that was translated: settle the copy.
-priv fn world_native(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn world_native(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     let p = rt.hidden(rt.callee(a), 2)
     let v = rt.arg(a, 0)
     if id == 0 { rt.resolve(p, v) } else { rt.reject(p, v) }
     rt.ret = js.UNDEFINED
     true
-    }
 }
 
 /// The object `o` of an arena slot, or its counterpart in the world that runs.

@@ -533,14 +533,14 @@ priv fn inert_world(script: ToolScript) -> bool {
 
 priv fn tool_module(mut rt: js.Runtime) -> u32 {
     if rt.host.platform.realm.tool_mod == NO_SLOT {
-        rt.host.platform.realm.tool_mod = rt.add_mod(js.NativeMod { f: tool_call })
+        rt.host.platform.realm.tool_mod = rt.add_mod(js.NativeMod.ToolCall)
     }
     rt.host.platform.realm.tool_mod
 }
 
 priv fn auth_module(mut rt: js.Runtime) -> u32 {
     if rt.host.platform.realm.auth_mod == NO_SLOT {
-        rt.host.platform.realm.auth_mod = rt.add_mod(js.NativeMod { f: virtual_auth_call })
+        rt.host.platform.realm.auth_mod = rt.add_mod(js.NativeMod.VirtualAuthCall)
     }
     rt.host.platform.realm.auth_mod
 }
@@ -595,12 +595,10 @@ pub fn expose_adapter(mut rt: js.Runtime) needs { jsjit.RunGenerated } {
     rt.define(nav,key,radio)
 }
 
-priv fn tool_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn tool_call(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base, argc }
     rt.ret = tool_native(mut rt, id, a) catch { js.Throw { v } => return rt.threw(v) }
     true
-    }
 }
 
 priv fn tool_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

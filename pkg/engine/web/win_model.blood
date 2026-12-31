@@ -179,8 +179,7 @@ priv fn model_encode(mut rt:js.Runtime,v:js.Value) -> js.Value needs { jsjit.Run
     rt.write_json(v)?
 }
 
-priv fn model_reply(mut rt:js.Runtime,op:u32,base:u32,argc:u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+pub fn model_reply(mut rt:js.Runtime,op:u32,base:u32,argc:u32) -> bool needs { jsjit.RunGenerated } {
     if op == 0 {
         let v = rt.arg(js.Args {base,argc},0)
         if (try model_encode(mut rt,v)) is .Ok(encoded) {
@@ -190,7 +189,6 @@ priv fn model_reply(mut rt:js.Runtime,op:u32,base:u32,argc:u32) -> bool {
     }
     let err = rt.type_error("Tool execution failed")
     rt.threw(err.v)
-    }
 }
 
 pub fn ModelContext_execute_tool(mut rt:js.Runtime,tool:js.Value,input:js.Value) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
@@ -206,7 +204,7 @@ pub fn ModelContext_execute_tool(mut rt:js.Runtime,tool:js.Value,input:js.Value)
     sync_world(mut rt)
     let .Ok(p) = result else { fail rt.type_error("Tool execution failed") }
     if rt.host.platform.realm.model_module == NO_SLOT {
-        let slot = rt.add_mod(js.NativeMod {f:model_reply})
+        let slot = rt.add_mod(js.NativeMod.ModelReply)
         rt.host.platform.realm.model_module = slot
     }
     let m = rt.host.platform.realm.model_module

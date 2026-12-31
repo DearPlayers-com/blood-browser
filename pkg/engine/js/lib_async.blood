@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_lib_async(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: lib_async_dispatch })
+    let m = rt.add_mod(NativeMod.LibAsync)
     let ap = rt.proto(P_ASYNC_ITERATOR)
     rt.install(ap, m, [
         Def { name: "@@asyncIterator", id: 0 }
@@ -17,8 +17,7 @@ priv fn install_lib_async(mut rt: Runtime) {
     rt.install(rt.proto(F_ARRAY), m, [Def { name: "fromAsync", id: 8, len: 1 }])
 }
 
-priv fn lib_async_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+priv fn lib_async_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let f = rt.callee(a)
     let m = rt.hidden(f, 0).ix() & 4095
@@ -54,7 +53,6 @@ priv fn lib_async_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bo
         rt.ret = UNDEFINED
     }
     true
-    }
 }
 
 /// Shared by Array.fromAsync and async iteration in the interpreter.
