@@ -410,7 +410,11 @@ priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -
         let matched = rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), start, f_sticky, mut caps_arr)
         if update {
             let end = if matched { caps_arr[1].to_u64() } else { 0 }
-            rt.set(o, js.sym.LAST_INDEX, Value.uint(end))?
+            // Only reuse the slot after a primitive conversion. An object
+            // conversion may have changed writability or the layout.
+            if last.is_int() && rt.prop_at(shape, 0).flags & WRITABLE != 0 {
+                rt.set_val(rt.slot_at(o.ix(), shape, rt.prop_at(shape, 0).slot), Value.uint(end))
+            } else { rt.set(o, js.sym.LAST_INDEX, Value.uint(end))? }
         }
         if !matched { return NULL }
         let owner = rt.hidden(o, 3)
@@ -419,8 +423,8 @@ priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -
             rx_statics_lazy(mut rt, gcount, text, caps_arr, owner)
             return TRUE
         }
-        if !f_indices && rt.regexp_cache.programs[slot].program.group_names.is_empty() {
-            return rx_result_fast(mut rt, gcount, text, caps_arr, owner)
+        if !f_indices {
+            return rx_result_fast(mut rt, slot, gcount, text, caps_arr, owner)
         }
         let ncaps = (gcount.to_u64() + 1) * 2
         let vec_caps: Vec<i64> = Vec.with_capacity(ncaps)
@@ -601,7 +605,7 @@ priv fn rx_match_shape(mut rt: Runtime) -> u32 {
     shape
 }
 
-priv fn rx_result_fast(mut rt: Runtime, group_count: u32, text: Value, caps: [i64; 20], owner: Value) -> Value {
+priv fn rx_result_fast(mut rt: Runtime, slot: u64, group_count: u32, text: Value, caps: [i64; 20], owner: Value) -> Value {
     let from = caps[0].to_u32()
     let shape = rx_match_shape(mut rt)
     let a = Value.object(rt.new_cell(shape))
@@ -618,7 +622,13 @@ priv fn rx_result_fast(mut rt: Runtime, group_count: u32, text: Value, caps: [i6
     rx_statics_lazy(mut rt, group_count, text, caps, owner)
     rt.set_val(a.ix() + 3, Value.uint(from.to_u64()))
     rt.set_val(a.ix() + 4, text)
-    rt.set_val(a.ix() + 5, UNDEFINED)
+    let named = UNDEFINED
+    if !rt.regexp_cache.programs[slot].program.group_names.is_empty() {
+        let programs = std.mem.take(mut rt.regexp_cache.programs)
+        named = rx_groups(mut rt, programs[slot].program, items)
+        rt.regexp_cache.programs = move programs
+    }
+    rt.set_val(a.ix() + 5, named)
     a
 }
 
@@ -739,7 +749,7 @@ priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Th
     let f_global = rt.regexp_cache.programs[slot].program.flags.global
     let f_sticky = rt.regexp_cache.programs[slot].program.flags.sticky
     let update = f_global || f_sticky
-    if !testing && (rt.regexp_cache.programs[slot].program.flags.indices || !rt.regexp_cache.programs[slot].program.group_names.is_empty()) { return EMPTY }
+    if !testing && rt.regexp_cache.programs[slot].program.flags.indices { return EMPTY }
     // Verify own lastIndex is a non-negative int data property (no getter / coercion).
     let shape = rt.shape_of(o.ix())
     if rt.shapes[shape].count == 0 || rt.heap[o.ix()] & HF_LAZY != 0 { return EMPTY }
@@ -764,5 +774,5 @@ priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Th
         rx_statics_lazy(mut rt, gcount, x, caps_arr, owner)
         return TRUE
     }
-    rx_result_fast(mut rt, gcount, x, caps_arr, owner)
+    rx_result_fast(mut rt, slot, gcount, x, caps_arr, owner)
 }

@@ -134,7 +134,7 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
     }
     let ctor = if id == 11 || id == 14 { rx_species(mut rt, o)? } else { UNDEFINED }
     let replacement = if id == 13 && !rt.is_callable(arg) { rt.to_string(arg)? } else { arg }
-    let flags = rt.to_string(rt.get(o, js.sym.FLAGS)?)?
+    let flags = if plain_flags(mut rt, o) is .Some(f) { f } else { rt.to_string(rt.get(o, js.sym.FLAGS)?)? }
     let global = rx_has(mut rt, flags, 'g')
     let unicode = rx_unicode(mut rt, flags)
     if id == 11 {
@@ -275,7 +275,14 @@ priv fn rx_next(mut rt: Runtime, o: Value) -> Value fails { Throw } {
     if rt.hidden(o, 5) != TRUE {
         let matcher = rt.hidden(o, 1)
         let text = rt.hidden(o, 2)
-        let m = rx_exec(mut rt, matcher, text)?
+        // The prototype is mutable between next calls. Only read an
+        // intrinsic result directly when this step used builtin exec.
+        let direct = ordinary_exec(rt, matcher) && rx_can_inline(rt)
+            && rt.val(rt.slot_at(matcher.ix(), rt.shape_of(matcher.ix()), rt.prop_at(rt.shape_of(matcher.ix()), 0).slot)).is_int()
+        let m = if direct {
+            rt.poll()?
+            rx_builtin_exec(mut rt, matcher, text, false)?
+        } else { rx_exec(mut rt, matcher, text)? }
         if m.is_null() {
             rt.set_hidden(o, 5, TRUE)
         } else {
@@ -283,7 +290,7 @@ priv fn rx_next(mut rt: Runtime, o: Value) -> Value fails { Throw } {
             if rt.hidden(o, 3) != TRUE {
                 rt.set_hidden(o, 5, TRUE)
             } else {
-                let matched = rt.to_string(rt.get(m, Key.index(0))?)?
+                let matched = if direct { rt.list_get(rt.elems(m.ix()), 0) } else { rt.to_string(rt.get(m, Key.index(0))?)? }
                 if rt.str_len(matched) == 0 { rx_bump(mut rt, matcher, text, rt.hidden(o, 4) == TRUE)? }
             }
         }
