@@ -108,6 +108,7 @@ def main():
         check = subprocess.run(['blood','check','--all-errors'], stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True)
         if not check.returncode:
+            subprocess.run([sys.executable, "tools/idl/effects.py"], check=True)
             return
         locs.clear()
         for msg in check.stdout.splitlines():
