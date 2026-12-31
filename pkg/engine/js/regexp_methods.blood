@@ -11,7 +11,7 @@ priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Val
     // Only objects participate in the symbol protocol. Do not box primitives
     // here: even looking up an inherited getter is observable.
     if x.is_object() {
-        if o.is_string() && id != 22 && ordinary_exec(rt, x) {
+        if o.is_string() && id != 22 && ((id != 23 && id != 25) || y.is_string()) && ordinary_exec(rt, x) {
             let direct = rx_string_intrinsic(mut rt, id, key, o, x, y)?
             if !direct.is_empty() { return direct }
         }
@@ -196,7 +196,9 @@ priv fn rx_collect(mut rt: Runtime, slot: u64, o: Value, text: Value, rep: Value
     let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
     let groups = rt.regexp_cache.programs[slot].program.group_count
     let owner = rt.hidden(o, 3)
-    let items: Vec<Value> = []
+    // Short collections keep spans on the stack. Defer substrings
+    // until the final array or callback argument is actually needed.
+    let local: [u32; 16] = [0; 16]
     let spans: Vec<u32> = []
     let caps: [i64; 20] = [-1; 20]
     let start: u64 = 0
@@ -209,21 +211,40 @@ priv fn rx_collect(mut rt: Runtime, slot: u64, o: Value, text: Value, rep: Value
         rx_statics_lazy(mut rt, groups, text, caps, owner)
         let a = caps[0].to_u32()
         let b = caps[1].to_u32()
-        if matching { items.push(rt.substring(text, a, b)) }
-        else { spans.push(a); spans.push(b) }
+        if count < 8 {
+            local[count * 2] = a
+            local[count * 2 + 1] = b
+        } else {
+            spans.push(a)
+            spans.push(b)
+        }
         start = b.to_u64()
         if a == b { start += 1 }
         rt.set_val(last, Value.uint(start))
         count += 1
     }
     rt.set_val(last, Value.int(0))
-    if matching { return if items.is_empty() { NULL } else { rt.new_array(items) } }
-    if spans.is_empty() { return text }
+    if count == 0 { return if matching { NULL } else { text } }
+    if matching {
+        let array = rt.new_array_sized(count.to_u32())
+        let items = rt.elems(array.ix())
+        if items == 0 {
+            items = rt.new_list(count.to_u32())
+            rt.heap[array.ix() + 1] = items.to_u64()
+        }
+        for i in 0..count {
+            let a = if i < 8 { local[i * 2] } else { spans[i * 2 - 16] }
+            let b = if i < 8 { local[i * 2 + 1] } else { spans[i * 2 - 15] }
+            let value = rt.substring(text, a, b)
+            rt.list_set(items, i.to_u32(), value)
+        }
+        return array
+    }
     let buf = StrBuf.new()
     let from: u32 = 0
     for i in 0..count {
-        let pos = spans[i * 2]
-        let end = spans[i * 2 + 1]
+        let pos = if i < 8 { local[i * 2] } else { spans[i * 2 - 16] }
+        let end = if i < 8 { local[i * 2 + 1] } else { spans[i * 2 - 15] }
         buf.push_chars(rt, c, from, pos)
         let hit = rt.substring(text, pos, end)
         let result = rt.call(rep, UNDEFINED, [hit, Value.uint(pos.to_u64()), text])?
@@ -295,7 +316,15 @@ priv fn rx_next(mut rt: Runtime, o: Value) -> Value fails { Throw } {
             }
         }
     }
-    rt.iter_result(value, value.is_undefined())
+    // The iterator always returns fresh own data properties, even if
+    // Object.prototype has acquired setters with the same names.
+    let shape = rt.root_shape(rt.proto(P_OBJECT).ix(), CLASS_OBJECT, 0, 4)
+    shape = rt.shape_with(shape, js.sym.VALUE, PLAIN)
+    shape = rt.shape_with(shape, js.sym.DONE, PLAIN)
+    let result = rt.new_cell(shape)
+    rt.set_val(result + 2, value)
+    rt.set_val(result + 3, Value.bool(value.is_undefined()))
+    Value.object(result)
 }
 
 priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 fails { Throw } {

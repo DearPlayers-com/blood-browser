@@ -506,6 +506,25 @@ priv fn rx_result(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64],
 
 priv fn rx_groups(mut rt: Runtime, r: js.regexp.Regex, items: u32) -> Value {
     if r.group_names.is_empty() { return UNDEFINED }
+    // Allocate the final null-prototype object in one step when all
+    // names fit inline. Duplicate names share the participating slot.
+    if r.group_names.len() <= 4 {
+        let shape = rt.root_shape(0, CLASS_OBJECT, 0, 4)
+        let values: [Value; 4] = [UNDEFINED; 4]
+        for g in r.group_names {
+            let key = rt.key(g.name)
+            let slot = rt.find_prop(shape, key)
+            if slot == NIL {
+                slot = rt.shapes[shape].count
+                shape = rt.shape_with(shape, key, PLAIN)
+            }
+            let v = rt.list_get(items, g.group)
+            if !v.is_undefined() { values[slot] = v }
+        }
+        let obj = rt.new_cell(shape)
+        for i in 0u32..rt.shapes[shape].count { rt.set_val(obj + 2 + i, values[i]) }
+        return Value.object(obj)
+    }
     let groups = rt.new_object_with(NULL, CLASS_OBJECT, 0)
     for g in r.group_names {
         let key = rt.key(g.name)
