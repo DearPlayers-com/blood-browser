@@ -2,7 +2,7 @@ namespace js
 
 pub struct Tier {
     pub exits:[u64;5] = [0;5]
-    pub count:[u64;18] = [0;18]
+    pub count:[u64;20] = [0;20]
     pub cold:u64 = 0
     pub stress:bool = false
     pub pinned:bool = false
@@ -77,6 +77,12 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 
 
 pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
+    if !rt.tier.pinned && rt.tier.count[0] != 0 {
+        while rt.host.jit_stats.len() < 12 { rt.host.jit_stats.push(0) }
+        rt.host.jit_stats[9] += rt.tier.count[0]
+        rt.host.jit_stats[10] += rt.tier.count[9]
+        rt.host.jit_stats[11] += rt.tier.compile_ns
+    }
     release_cache(rt.tier)
     rt.tier = Tier {}
 }
@@ -114,7 +120,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             rt.tier.cold += 1
             v = dispatch_mode(mut rt,entry,true)?
         } else {
-            // Reserve exactly one spare record. It is not a root until
+            // Reserve up to four spare records. None is a root until
             // committed. No GC or callbacks during the indirect borrow.
             for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
             let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
@@ -130,8 +136,12 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             rt.tier.count[15] = rt.realm.to_u64()
             rt.tier.count[16] = rt.tier.call_target
             rt.tier.count[17] = rt.tier.return_target
+            rt.tier.count[18] = rt.bump.to_u64()
+            rt.tier.count[19] = rt.bump_end.to_u64()
             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
             let packet = jsjit.RunGenerated.enter(rt.tier.launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier.count,mut rt.frames[entry..],rt.tier.meta,rt.tier.targets)
+            if rt.entry.level != 0 { rt.handed += rt.tier.count[18]-rt.bump.to_u64() }
+            rt.bump = rt.tier.count[18].to_u32()
             rt.frames.truncate(entry+rt.tier.count[3])
             rt.top = rt.tier.count[4].to_u32()
             if rt.tier.count[1] != 0 {
@@ -141,7 +151,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let reason = (packet>>24)&255
             rt.tier.exits[reason] += 1
             rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
-            if rt.tier.stress && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
+            if rt.no_gc == 0 && rt.tier.stress && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
             v = dispatch_mode(mut rt,entry,true)?

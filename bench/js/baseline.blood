@@ -47,7 +47,7 @@ priv fn run_batch(mut rt:js.Runtime,f:js.Value,n:u64,stress:bool)
         rt.tier.pinned = true
         defer js.release_tier(mut rt)
         for _ in 0..3 { let _ = rt.call_open(f,js.UNDEFINED,[])? }
-        rt.tier.count = [0;18]
+        rt.tier.count = [0;20]
         rt.tier.exits = [0;5]
         rt.tier.cold = 0
         rt.tier.stress = stress

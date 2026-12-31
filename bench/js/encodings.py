@@ -9,10 +9,10 @@ forms=set()
 for raw in re.findall(r'm.emit\(\[([^\]]+)\]',base):
     for alt in range(2):
         data=re.sub(r'if [^{]+\{ (\w+) \} else \{ (\w+) \}',lambda m:m[1+alt],raw)
-        data=re.sub(r'CLASS_\w+|\(HF_\w+>>40\).to_u8\(\)|delta.to_u8\(\)','7',data)
+        data=re.sub(r'CLASS_\w+|\(HF_\w+>>40\).to_u8\(\)|(?:size|words|b|delta).to_u8\(\)','7',data)
         for cc in ([2,3,4,5,6,7,12,13,14,15] if '+cc' in data else [0]):
             buf=bytes(int(x,0) for x in data.replace('0x90+cc',str(144+cc)).split(','))
-            if buf.endswith(tuple(bytes.fromhex(x) for x in ('4181fa','4805','480d','813cc2','41c74108'))):
+            if buf.endswith(tuple(bytes.fromhex(x) for x in ('4181fa','4805','480d','813cc2','41c74108','41c74168','41ffa1','41817970','41c74140','41ba','41bb','418b81','4d3b91','4d8991','4889b4c2'))):
                 buf+=bytes.fromhex('34120000')
             forms.add(buf)
 forms.update(bytes.fromhex(x) for x in ['b834120000','c3'])
