@@ -178,7 +178,8 @@ pub linear struct Runtime {
     priv kernels: Vec<u32> = []
     priv packet: Vec<u64> = []
     pub code: Vec<u32>
-    pub call_positions: Vec<(u32, u32)> = []
+    // Reuse the word-vector type in Runtime. High 32 bits: PC; low: source offset.
+    pub call_positions: Vec<u64> = []
     pub sites: Vec<Site> = []
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>

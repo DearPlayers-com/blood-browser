@@ -507,7 +507,7 @@ priv fn compile(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails
         append_kernels(mut rt, b.kernels)
     }
     rt.code.append_move(move b.code)
-    rt.call_positions.append_move(move b.call_positions)
+    for pair in b.call_positions { rt.call_positions.push((pair.0.to_u64() << 32) | pair.1.to_u64()) }
     rt.sites.append_move(move b.sites)
     rt.consts.append_move(move b.values)
     if shared != NIL { return }
