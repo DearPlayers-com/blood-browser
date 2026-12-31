@@ -1,0 +1,471 @@
+namespace js
+
+pub fn baseline_start(mut rt: Runtime, args:u32) fails { Throw } {
+    push_frame(mut rt,args,0,UNDEFINED,0)?
+}
+
+pub struct Baseline {
+    pub asm64: jsjit.X64 = jsjit.X64.new()
+    pub instructions:u32 = 0
+    pub start:u32 = 0
+}
+
+/// RAX and RSI contain the two boxed inputs. R10 and R11 are scratch.
+/// R8 holds remaining fuel; R9 counts instructions since entry.
+priv fn bail(mut m:jsjit.X64, pc:u32, reason:u8) {
+    m.imm(0,(pc.to_u64()<<32) | (reason.to_u64()<<24))
+    // pc:32 | reason:8 | remaining fuel:24.
+    m.emit([0x4c,0x09,0xc0,0xc3])
+}
+
+priv fn check_tag(mut m:jsjit.X64, right:bool, tag:u64) {
+    m.emit([0x49,0x89,if right { 0xf2 } else { 0xc2 },0x49,0xc1,0xea,48,0x41,0x81,0xfa])
+    m.word(tag.to_u32())
+}
+
+priv fn to_scalar(mut m:jsjit.X64, right:bool, miss:u32) {
+    let dbl = m.label()
+    let done = m.label()
+    check_tag(mut m,right,TAG_INT)
+    m.jump(2,dbl)
+    m.jump(5,miss)
+    m.emit([0xf2,0x0f,0x2a,if right { 0xce } else { 0xc0 }])
+    m.jump(16,done)
+    m.bind(dbl)
+    m.emit([0x66,0x48,0x0f,0x6e,if right { 0xce } else { 0xc0 }])
+    m.bind(done)
+}
+
+priv fn relation(k:u32, fp:bool) -> u8 {
+    match k {
+        12 | 14 => 4
+        13 | 15 => 5
+        16 => if fp { 2 } else { 12 }
+        17 => if fp { 6 } else { 14 }
+        18 => if fp { 7 } else { 15 }
+        _ => if fp { 3 } else { 13 }
+    }
+}
+
+priv fn compare_result(mut m:jsjit.X64, cc:u8, dst:u32, branch:bool, target:u32) {
+    if branch { m.jump(cc ^ 1,target) }
+    else {
+        m.imm(0,FALSE.bits)
+        m.emit([0x0f,0x90+cc,0xc0,0x0c,2])
+        m.slot(false,0,dst)
+    }
+}
+
+priv fn box_int(mut m:jsjit.X64, dst:u32) {
+    m.imm(6,INT_BITS)
+    m.emit([0x48,0x09,0xf0])
+    m.slot(false,0,dst)
+}
+
+priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32) {
+    let done = m.label()
+    let fp = m.label()
+    if k != 3 {
+        check_tag(mut m,false,TAG_INT)
+        m.jump(5,fp)
+        check_tag(mut m,true,TAG_INT)
+        m.jump(5,fp)
+        if k >= 12 {
+            m.emit([0x39,0xf0])
+            compare_result(mut m,relation(k,false),dst,branch,target)
+        } else {
+            match k {
+                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); m.jump(0,miss) }
+                2 => {
+                    m.emit([0x0f,0xaf,0xc6])
+                    m.jump(0,miss)
+                    m.emit([0x85,0xc0])
+                    m.jump(4,miss) // possible negative zero
+                }
+                9 => m.emit([0x21,0xf0])
+                10 => m.emit([0x09,0xf0])
+                11 => m.emit([0x31,0xf0])
+                _ => m.jump(16,miss)
+            }
+            box_int(mut m,dst)
+        }
+        m.jump(16,done)
+    }
+    m.bind(fp)
+    if k <= 3 || k >= 12 {
+        to_scalar(mut m,false,miss)
+        to_scalar(mut m,true,miss)
+        if k >= 12 {
+            m.emit([0x66,0x0f,0x2e,0xc1])
+            m.jump(10,miss)
+            compare_result(mut m,relation(k,true),dst,branch,target)
+        } else {
+            m.scalar(match k { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e })
+            m.emit([0x66,0x0f,0x2e,0xc0])
+            m.jump(10,miss)
+            m.emit([0x66,0x48,0x0f,0x7e,0xc0])
+            m.slot(false,0,dst)
+        }
+    } else { m.jump(16,miss) }
+    m.bind(done)
+}
+
+/// Check RAX as an unsigned word index before each heap access.
+priv fn bounded(mut m:jsjit.X64, miss:u32) {
+    m.emit([0x48,0x39,0xc8])
+    m.jump(3,miss)
+}
+
+priv fn heap_add(mut m:jsjit.X64, delta:u32, miss:u32) {
+    m.emit([0x48,0x05])
+    m.word(delta)
+    bounded(mut m,miss)
+}
+
+priv fn transfer_slot(mut m:jsjit.X64, dst:u32, read:bool) {
+    if read {
+        m.emit([0x48,0x8b,0x34,0xc2])
+        m.slot(false,6,dst)
+    } else {
+        m.slot(true,6,dst)
+        m.emit([0x48,0x89,0x34,0xc2])
+    }
+}
+
+priv fn property(mut m:jsjit.X64, site:Site, dst:u32, read:bool, miss:u32) {
+    let hit = m.label()
+    if read && site.key == js.sym.LENGTH {
+        m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
+        m.jump(5,miss)
+        heap_add(mut m,2,miss)
+        m.jump(16,hit)
+    } else {
+        for i in 0u32..4 {
+            let off = site.slots[i]
+            if site.shapes[i] == 0 || off == 0 || off >= OVERFLOW_OFFSET ||
+                site.watched & ((if read { 1u8 } else { 17u8 }) << i.to_u8()) != 0 { continue }
+            let next = m.label()
+            m.emit([0x81,0x3c,0xc2])
+            m.word(site.shapes[i])
+            m.jump(5,next)
+            heap_add(mut m,off,miss)
+            m.jump(16,hit)
+            m.bind(next)
+        }
+        m.jump(16,miss)
+    }
+    m.bind(hit)
+    transfer_slot(mut m,dst,read)
+}
+
+priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
+    m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
+    m.jump(5,miss)
+    if !read {
+        m.emit([0xf6,0x44,0xc2,5,(HF_FROZEN_ELEMS>>40).to_u8()])
+        m.jump(5,miss)
+    }
+    m.slot(true,6,key)
+    check_tag(mut m,true,TAG_INT)
+    m.jump(5,miss)
+    heap_add(mut m,1,miss)
+    m.emit([0x8b,0x04,0xc2])
+    bounded(mut m,miss)
+    m.emit([0x3b,0x34,0xc2])
+    m.jump(3,miss)
+    m.emit([0x89,0xf6,0x48,0x01,0xf0])
+    heap_add(mut m,1,miss)
+    m.imm(6,EMPTY.bits)
+    m.emit([0x48,0x39,0x34,0xc2])
+    m.jump(4,miss)
+    transfer_slot(mut m,dst,read)
+}
+
+priv fn rhs_load(mut m:jsjit.X64, rt:Runtime, f:Func, c:u32) -> bool {
+    if c < 128 || c >= 0x8000_0000 {
+        let reg = c & 0x7fff_ffff
+        if reg >= f.regs { return false }
+        m.slot(true,6,reg)
+    } else if c < RHS_CONST { m.imm(6,Value.int((c-128).to_i32()).bits) }
+    else {
+        let ix = c & ~RHS_CONST
+        if ix >= rt.consts.len() { return false }
+        m.imm(6,rt.consts[ix].bits)
+    }
+    true
+}
+
+@derive(Copy)
+priv struct BaselineOp { op:u32, a:u32, b:u32, c:u32, next:u32, extra:u32 }
+
+priv fn decode_base(rt:Runtime, pc:u32) -> BaselineOp {
+    let w = rt.code[pc]
+    let wide = w & 128 != 0
+    let extra = (w>>8)&255
+    BaselineOp {
+        op: if w&127 == RARE { extra } else { w&127 }
+        a: if wide { rt.code[pc+1] } else { extra }
+        b: if wide { rt.code[pc+2] } else { (w>>16)&255 }
+        c: if wide { rt.code[pc+3] } else { w>>24 }
+        next: pc + (if wide { 4 } else { 1 })
+        extra: w>>24
+    }
+}
+
+priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, miss:u32, poll:u32) -> u8 {
+    let op = d.op
+    let a = d.a
+    let b = d.b
+    let c = d.c
+    let target = b - std.num.min(b,f.start)
+    // Optional accelerators carry no JS semantics without the worker.
+    if op == NATIVE_LOOP || op == NATIVE_ITER || op == NATIVE_MASK || op == LOOP_ENV { return 2 }
+    if a >= f.regs { return 1 }
+    if op == MOV && b < f.regs {
+        m.slot(true,0,b)
+        m.slot(false,0,a)
+    } else if op == LOAD && (b | (c<<8)) < rt.consts.len() {
+        m.imm(0,rt.consts[b | (c<<8)].bits)
+        m.slot(false,0,a)
+    } else if op == RET {
+        bail(mut m,pc,0)
+    } else if op == SCOPED && b < 16 && c < ENV_INLINE && f.regs > 1 {
+        m.slot(true,0,1)
+        m.emit([0x89,0xc0])
+        for _ in 0u32..b {
+            heap_add(mut m,2,miss)
+            m.emit([0x8b,0x04,0xc2])
+        }
+        heap_add(mut m,ENV_FIRST+c,miss)
+        m.imm(6,EMPTY.bits)
+        m.emit([0x48,0x39,0x34,0xc2])
+        m.jump(4,miss)
+        transfer_slot(mut m,a,true)
+    } else if (op == GET || op == PUT || op == INDEX || op == SETINDEX) && b < f.regs {
+        m.slot(true,0,b)
+        check_tag(mut m,false,TAG_OBJECT)
+        m.jump(5,miss)
+        m.emit([0x89,0xc0])
+        bounded(mut m,miss)
+        if op == GET || op == PUT {
+            property(mut m,rt.sites[f.first_site+c],a,op == GET,miss)
+        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
+        else { return 1 }
+        return 3
+    } else if (op >= BIN && op < UN) || op == JFCMP {
+        let branch = op == JFCMP
+        let k = if branch { d.extra } else { op-BIN }
+        if k > 19 || (branch && (k < 12 || b < f.start || b >= f.end)) || (!branch && b >= f.regs) { return 1 }
+        m.slot(true,0,if branch { a } else { b })
+        if !rhs_load(mut m,rt,f,c) { return 1 }
+        arithmetic(mut m,k,a,branch,target,miss)
+    } else if op == STEP_LOCAL || op == LOOP_LT || op == LOOP_GT {
+        let counted = op != STEP_LOCAL
+        let dec = op == LOOP_GT || (!counted && c != 0)
+        if counted {
+            if b < f.start || b >= f.end || c == a || c == (a | 0x8000_0000) || !rhs_load(mut m,rt,f,c) { return 1 }
+            check_tag(mut m,true,TAG_INT)
+            m.jump(5,miss)
+            m.emit([0x41,0x83,0xf8,1])
+            m.jump(6,poll)
+        }
+        m.slot(true,0,a)
+        check_tag(mut m,false,TAG_INT)
+        m.jump(5,miss)
+        m.emit([0xff,if dec { 0xc8 } else { 0xc0 }])
+        m.jump(0,miss)
+        if counted { m.emit([0x41,0xff,0xc8,0x41,0x89,0xf3]) }
+        box_int(mut m,a)
+        if counted {
+            m.emit([0x44,0x39,0xd8])
+            m.jump(if dec { 15 } else { 12 },target)
+        }
+    } else if (op == JMP || op == JF || op == JT || op == JEMPTY) && b >= f.start && b < f.end {
+        let skip = m.label()
+        if op != JMP {
+            m.slot(true,0,a)
+            m.imm(6,if op == JEMPTY { EMPTY.bits } else if op == JF { FALSE.bits } else { TRUE.bits })
+            m.emit([0x48,0x39,0xf0])
+            if op == JEMPTY { m.jump(5,skip) } else { m.jump(5,miss) }
+        }
+        if b < d.next {
+            m.emit([0x41,0x83,0xf8,1])
+            m.jump(6,poll)
+            m.emit([0x41,0xff,0xc8])
+        }
+        m.jump(16,target)
+        m.bind(skip)
+    } else { return 1 }
+    2
+}
+
+pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
+    let m = jsjit.X64.new()
+    if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
+    for _ in f.start..f.end { let _ = m.label() }
+    let pc = f.start
+    let count = 0u32
+    while pc < f.end {
+        if rt.code[pc]&128 != 0 && f.end-pc < 4 { return Baseline {} }
+        let d = decode_base(rt,pc)
+        if d.op == SWITCH { return Baseline {} }
+        m.bind(pc-f.start)
+        m.emit([0x49,0xff,0x01])
+        let miss = m.label()
+        let poll = m.label()
+        let reason = lower_base(mut m,rt,f,pc,d,miss,poll)
+        if reason != 1 && d.next < f.end { m.jump(16,d.next-f.start) }
+        m.bind(miss)
+        bail(mut m,pc,reason)
+        m.bind(poll)
+        bail(mut m,pc,4)
+        pc = d.next
+        count += 1
+    }
+    if !m.resolve() { return Baseline {} }
+    Baseline { asm64:move m, instructions:count, start:f.start }
+}
+
+priv fn charge_base(mut rt:Runtime) fails { Throw } {
+    rt.fuel -= 1
+    if rt.fuel <= 0 {
+        rt.safepoint()
+        rt.poll()?
+        rt.refuel()
+    }
+}
+
+/// EMPTY requests re-entry. Operations with non-local control transfer
+/// that we can't single-step hand the activation back to run_frames.
+priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
+    let frame = rt.frames[0]
+    let base = frame.base
+    let d = decode_base(rt,pc)
+    let op = d.op
+    let dst = base + d.a
+    let b = d.b
+    let c = d.c
+    rt.frames[0].pc = d.next
+    if op == RET && rt.handlers.is_empty() {
+        return rt.stack[dst]
+    } else if op == LOOP_LT || op == LOOP_GT || op == STEP_LOCAL {
+        let dec = op == LOOP_GT || (op == STEP_LOCAL && c != 0)
+        let v = rt.stack[dst]
+        let n = step_slow(mut rt,v,if dec { 1 } else { 0 })?
+        rt.stack[dst] = n
+        if op != STEP_LOCAL {
+            charge_base(mut rt)?
+            let rhs = operand(rt,base,c)
+            if binary(mut rt,if dec { 18 } else { 16 },n,rhs)? == TRUE { rt.frames[0].pc = b }
+        }
+    } else if op == JMP || op == JF || op == JT || op == JEMPTY {
+        let v = rt.stack[dst]
+        if op == JMP || (op == JEMPTY && v.is_empty()) || ((op == JF || op == JT) && rt.truthy(v) == (op == JT)) {
+            if b < d.next { charge_base(mut rt)? }
+            rt.frames[0].pc = b
+        }
+    } else if op >= BIN && op < UN {
+        let x = rt.stack[base+b]
+        let y = operand(rt,base,c)
+        let v = binary(mut rt,op-BIN,x,y)?
+        rt.stack[dst] = v
+    } else if op == JFCMP && c != NIL {
+        let x = rt.stack[dst]
+        let y = operand(rt,base,c)
+        if binary(mut rt,d.extra,x,y)? == FALSE { rt.frames[0].pc = b }
+    } else if op == GET || op == PUT {
+        let o = rt.stack[base+b]
+        let key = rt.sites[frame.first_site+c].key
+        if op == GET {
+            let v = rt.get(o,key)?
+            rt.stack[dst] = v
+        } else {
+            let v = rt.stack[dst]
+            let strict = rt.funcs[frame.func].strict
+            assign_property(mut rt,o,key,v,strict)?
+        }
+    } else if op == CLEAR {
+        for i in 0u32..b { rt.stack[dst+i] = if c == 0 { UNDEFINED } else { EMPTY } }
+    } else if op == ARRAY {
+        let v = rt.new_array_sized(b)
+        let list = rt.elems(v.ix())
+        for i in 0u32..b { rt.heap[list+1+i] = rt.stack[base+c+i].bits }
+        rt.stack[dst] = v
+    } else if op == APPEND {
+        let v = rt.stack[base+b]
+        rt.array_push(rt.stack[dst],v)
+    } else if op == RECORD {
+        let o = rt.new_cell(b)
+        for i in 0u32..rt.shapes[b].count { rt.heap[o+2+i] = rt.stack[base+c+i].bits }
+        rt.stack[dst] = Value.object(o)
+    } else if op == TOP || op == SET_TOP {
+        top_slow(mut rt,frame,op,dst,b,c)?
+    } else if op == TRY || op == FINALLY {
+        let env = rt.stack[base+1]
+        rt.handlers.push(Handler { frame:0, pc:b, env, dst, cleanup:op == FINALLY })
+    } else if op == END_TRY {
+        if !rt.handlers.is_empty() { rt.handlers.truncate(rt.handlers.len()-1) }
+    } else if op == INDEX || op == SETINDEX || op == ITER || op == NEXT || op == CLOSE_ITER ||
+        op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
+        slow_op(mut rt,frame,op,dst,b,c)?
+    } else if (op == CALL || op == BARE_CALL) && rt.class_of(rt.stack[base+b]) == CLASS_FUNCTION {
+        if op == BARE_CALL { rt.stack[base+b+1] = UNDEFINED }
+        charge_base(mut rt)?
+        let depth = rt.handlers.len()
+        push_frame(mut rt,base+b,c,UNDEFINED,dst)?
+        let result = run_frames(mut rt,1,depth)?
+        rt.realm = frame.realm
+        rt.top = base + rt.funcs[frame.func].regs
+        rt.frames.truncate(1)
+        rt.handlers.truncate(depth)
+        rt.stack[dst] = result
+    } else {
+        rt.frames[0].pc = pc
+        return run_frames(mut rt,0,0)?
+    }
+    EMPTY
+}
+
+pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value fails { Throw } {
+    rt.fuel = (packet & 0xffffff).to_i32()
+    let pc = (packet >> 32).to_u32()
+    try { step_base(mut rt,pc)? } catch {
+        Throw { v } => {
+            if rt.terminated || rt.handlers.is_empty() { fail Throw { v } }
+            let last = rt.handlers.len()-1
+            let h = rt.handlers[last]
+            rt.handlers.truncate(last)
+            rt.frames.truncate(h.frame.to_u64()+1)
+            rt.frames[h.frame].pc = h.pc
+            let frame = rt.frames[h.frame]
+            rt.realm = frame.realm
+            rt.top = frame.base+rt.funcs[frame.func].regs
+            rt.stack[frame.base+1] = h.env
+            rt.stack[h.dst] = v
+            if h.cleanup { rt.stack[h.dst+1] = FALSE }
+            run_frames(mut rt,0,0)?
+        }
+    }
+}
+
+test "baseline labels identify decoded instructions, not wide operands" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let ok = try {
+        let f = rt.eval_script("(()=>{let x=0; for(let i=0;i<42;i++) x+=i; return x})","baseline")?
+        let _ = rt.call(f,UNDEFINED,[])?
+        let info = rt.funcs[rt.heap[f.ix()+2].to_u32()]
+        let p = baseline_compile(rt,info)
+        let pc = info.start
+        let n = 0u32
+        while pc < info.end {
+            let d = decode_base(rt,pc)
+            assert p.asm64.labels[pc-info.start] < p.asm64.bytes.len()
+            for j in pc+1..d.next { assert p.asm64.labels[j-info.start] == NIL }
+            pc = d.next
+            n += 1
+        }
+        n == p.instructions && n > 1
+    } catch { Throw { v } => false }
+    assert ok
+}

@@ -71,3 +71,5 @@ test "clang -c / objdump -d: movq 256(%rdi),%rsi; addsd %xmm1,%xmm0; jne start" 
     assert m.bytes.len() == expected.len()
     for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
 }
+
+pub fn X64.new() -> X64 { X64 {} }
