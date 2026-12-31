@@ -6,7 +6,7 @@ namespace js
 pub fn init_tier(mut rt:Runtime) {
     if !rt.tier.is_empty() { return }
     rt.tier.push(Vec.filled<u64>(44,0))
-    for _ in 0..6 { rt.tier.push([]) }
+    for _ in 0..7 { rt.tier.push([]) }
 }
 
 priv fn publish_stubs(mut cache:Vec<Vec<u64>>) -> bool needs { jsjit.RunGenerated } {
@@ -53,13 +53,33 @@ priv fn release_cache(cache:Vec<Vec<u64>>) needs { jsjit.RunGenerated } {
 /// only for decoded PCs and stay pinned until the whole run ends.
 priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     let f = rt.funcs[n]
-    if n > 262143 || rt.code.len() > 1048576 || rt.tier[0][29] >= 8_388_608 { return }
+    let trace = jsjit.RunGenerated.profiling()
+    if trace {
+        ensure_profile(mut rt.host.jit_stats)
+        while rt.tier[7].len() <= n { rt.tier[7].push(0) }
+    }
+    if n > 262143 || rt.code.len() > 1048576 || f.end-f.start > 65536 {
+        if trace { refuse_trial(mut rt,n,5) }
+        return
+    }
+    if rt.tier[0][29] >= 8_388_608 {
+        if trace { refuse_trial(mut rt,n,6) }
+        return
+    }
     let start = std.perf.now_ns()
     let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling(),n)
-    rt.tier[0][30] += std.perf.now_ns()-start
-    if plan.instructions == 0 { return }
+    let elapsed = std.perf.now_ns()-start
+    rt.tier[0][30] += elapsed
+    if plan.instructions == 0 {
+        if trace { refuse_trial(mut rt,n,7) }
+        return
+    }
     let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
-    if p == 0 { return }
+    if p == 0 {
+        if trace { refuse_trial(mut rt,n,8) }
+        return
+    }
+    if trace { rt.tier[7][n] = elapsed+16 }
     let counter = 44+n.to_u64()*4
     while rt.tier[0].len() < counter+4 { rt.tier[0].push(0) }
     rt.tier[0][counter+3] = rt.tier[4].len()
@@ -89,6 +109,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     rt.tier[1][ix] = f.start.to_u64() | (f.regs.to_u64()<<32)
     rt.tier[1][ix+1] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
     rt.tier[1][ix+2] = rt.units[f.unit].realm.to_u64() | (mode<<32)
+    rt.tier[1][ix+7] = if plan.calls { 1 } else { 0 }
     if f.ctor && f.kind is .Normal && f.slots <= 4 {
         let fun = rt.stack[rt.frames[rt.frames.len()-1].base+3]
         if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 { return }
@@ -122,6 +143,7 @@ pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
         let attempts = rt.tier[0][counter]
         rt.tier[0][0] += attempts
         if rt.tier[3][n] == 3 {
+            if jsjit.RunGenerated.profiling() { record_trial(mut rt,n.to_u32(),1) }
             let f = rt.funcs[n]
             for at in f.start..f.end { rt.tier[2][at] = 0 }
             for k in 0..8 { rt.tier[1][n*8+k] = 0 }
@@ -186,6 +208,7 @@ priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit
 }
 
 priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let direct = true
     let hot_edge = false
     let sampled = 0u64
     let profiling = jsjit.RunGenerated.profiling()
@@ -196,15 +219,17 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let frame = rt.frames[depth-1]
         let n = frame.func
         let pc = frame.pc
-        let ptr = if tier_ready(mut rt,depth-1,pc,hot_edge) { rt.tier[2][pc] } else { 0u64 }
+        let ptr = if direct || tier_ready(mut rt,depth-1,pc,hot_edge) { rt.tier[2][pc] } else { 0u64 }
         let v = js.EMPTY
         if ptr == 0 {
             stamp = 0
-            v = dispatch_mode<u16>(mut rt,entry)?
+            v = if profiling { dispatch_mode<u64>(mut rt,entry)? } else { dispatch_mode<u16>(mut rt,entry)? }
         } else {
-            // Reserve up to four spare records. None is a root until
+            // A leaf requires no spare records. None is a root until
             // committed. No GC or callbacks during the indirect borrow.
-            for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
+            if rt.tier[1][n.to_u64()*8+7] != 0 {
+                for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
+            }
             let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
             let control = std.mem.replace(mut rt.tier[0],[])
             control[39] += 1
@@ -266,7 +291,16 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-            if !resume_builtin(mut rt,(packet>>32).to_u32())? {
+            if reason == 0 && rt.frames[live].flags == 0 && rt.handlers.len() == rt.frames[live].handler {
+                let ret = rt.frames[live]
+                let dst = rt.tier[5][ret.pc.to_u64()*3]>>32
+                let result = rt.stack[ret.base.to_u64()+dst]
+                rt.top = if ret.window == NIL { ret.base } else { ret.window }
+                rt.frames.truncate(live)
+                if live == entry { return result }
+                rt.stack[ret.dst] = result
+                rt.realm = rt.frames[live-1].realm
+            } else if !resume_builtin(mut rt,(packet>>32).to_u32())? {
                 v = dispatch_mode<u8>(mut rt,entry)?
             }
         }
@@ -274,6 +308,11 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             return v
         }
         let now = rt.frames.len()
+        // An unchanged activation resumes through its published PC.
+        // Revalidate after calls and returns, even if a tail call kept
+        // the depth. A zero target means the trial was just retired.
+        direct = ptr == 0 || (now == depth && rt.frames[now-1].func == n && rt.realm == frame.realm &&
+            !rt.host.tools.recording_coverage && rt.frames[now-1].pc < rt.tier[2].len())
         hot_edge = ptr != 0 && (now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc)))
     }
     js.UNDEFINED
@@ -311,6 +350,7 @@ pub fn tier_attempts(rt:Runtime) -> u64 {
 @cold
 priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated } {
     let f = rt.funcs[n]
+    if jsjit.RunGenerated.profiling() { record_trial(mut rt,n,2) }
     let index = rt.tier[0][counter+3]
     for pc in f.start..f.end { rt.tier[2][pc] = 0 }
     for i in 0..8 { rt.tier[1][n.to_u64()*8+i] = 0 }
@@ -365,4 +405,49 @@ priv fn resume_builtin(mut rt:Runtime,pc:u32) -> bool needs { jsjit.RunGenerated
     if result.is_empty() { result = native_window(mut rt,f,window+2,argc)? }
     rt.stack[dst] = result
     true
+}
+
+/// Diagnostic suffix after the fixed-size site hash table: 10 fetch
+/// counts, 10 decision counts, then (trials, native work, compile ns)
+/// for 8 logarithmic work bins. Not reachable from the plain loop.
+priv const PROFILE_START:u64 = 16412
+priv fn ensure_profile(mut stats:Vec<u64>) {
+    while stats.len() < PROFILE_START+44 { stats.push(0) }
+}
+
+priv fn refuse_trial(mut rt:Runtime,n:u32,reason:u64) {
+    rt.tier[7][n] = reason
+    rt.host.jit_stats[PROFILE_START+10+reason] += 1
+}
+
+priv fn record_trial(mut rt:Runtime,n:u32,reason:u64) {
+    let cost = rt.tier[7][n]
+    if cost < 16 { return }
+    let offset = 44+n.to_u64()*4
+    let work = rt.tier[0][offset]-rt.tier[0][offset+2]
+    let bin = 0u64
+    let limit = 1u64
+    while bin < 7 && work >= limit { bin += 1; limit *= 8 }
+    let at = PROFILE_START+20+bin*3
+    rt.host.jit_stats[at] += 1
+    rt.host.jit_stats[at+1] += work
+    rt.host.jit_stats[at+2] += cost-16
+    if reason == 2 || work < 512 { refuse_trial(mut rt,n,reason) }
+    else { rt.tier[7][n] = 0 }
+}
+
+priv fn profile_cold(mut rt:Runtime,frame:Frame) {
+    let n = frame.func
+    ensure_profile(mut rt.host.jit_stats)
+    let reason = 0u64
+    if frame.flags & FRAME_RESUMED != 0 || rt.funcs[n].generator || rt.funcs[n].async_fn { reason = 3 }
+    else if !rt.tier.is_empty() {
+        if rt.tier[0][32] != 0 && rt.tier[0][28] != rt.realm { reason = 4 }
+        else if n < rt.tier[7].len() {
+            let code = rt.tier[7][n]
+            if code >= 16 { reason = 9 }
+            else if code > 2 || (n < rt.tier[3].len() && rt.tier[3][n] > 3) { reason = code }
+        }
+    }
+    rt.host.jit_stats[PROFILE_START+reason] += 1
 }

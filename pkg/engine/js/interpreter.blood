@@ -335,7 +335,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
         let fi = rt.frames.len()-1
         let start = rt.frames[fi].pc
         if !tier_ready(mut rt,fi,start,true) {
-            let value = dispatch_mode<u16>(mut rt,entry)?
+            let value = if jsjit.RunGenerated.profiling() { dispatch_mode<u64>(mut rt,entry)? } else { dispatch_mode<u16>(mut rt,entry)? }
             if !value.is_empty() { return value }
         }
         return tier_dispatch(mut rt,entry)?
@@ -353,7 +353,8 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
     let base = frame.base
     let pc = frame.pc
     let step = std.mem.same_type<T,u8>()
-    let cold = std.mem.same_type<T,u16>()
+    let trace = std.mem.same_type<T,u64>()
+    let cold = std.mem.same_type<T,u16>() || trace
     let first = true
     loop {
         if step {
@@ -363,6 +364,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
             }
             first = false
         }
+        if trace { profile_cold(mut rt,frame) }
         let ins = 0u32
         let op = 0u32
         let a = 0u32
