@@ -7,10 +7,10 @@ src=p.read_text()
 bench=b.read_text()
 interp=Path('pkg/engine/js/interpreter.blood').read_text()
 body=interp[interp.index('priv fn unwind_frames'):interp.index('priv fn dispatch(')]
-start=interp.index('priv fn dispatch_mode(')
-body+=interp[start:interp.index('\n}',start)+2].replace('dispatch_mode(', 'dispatch(').replace(', step:bool','').replace('let first = true','let first = true; let step = false')
+start=interp.index('priv fn dispatch_mode<T>(')
+body+=interp[start:interp.index('\n}',start)+2].replace('dispatch_mode<T>(', 'dispatch(').replace('std.mem.same_type<T,u8>()','false').replace('std.mem.same_type<T,u16>()','false')
 body=body.replace('unwind_frames(mut rt: Runtime','count_frames(mut counts:[u64], mut rt: Runtime').replace('dispatch(mut rt: Runtime','count_body(mut counts:[u64], mut rt: Runtime').replace('try dispatch(mut rt,','try count_body(mut counts,mut rt,')
-body=body.replace('let op = ins & 127','''let op = ins & 127
+body=body.replace('op = ins & 127','''op = ins & 127
         let bucket = if op == RARE { (ins>>8)&255 } else { op }
         counts[bucket] += 1''')
 try:

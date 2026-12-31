@@ -27,6 +27,15 @@ const cases = [
   ['constructor', '(()=>{function C(x){this.n=x;if(x>8)return {n:7}}return ()=>{let t=0;for(let i=0;i<100;i++)t+=new C(i).n;return t}})()'],
   ['closure', '(()=>{const add=x=>y=>x+y;return ()=>{let t=0;for(let i=0;i<100;i++)t+=add(i)(2);return t}})()'],
   ['recursive', '(()=>{function rec(x){return x?rec(x-1)+1:0}return ()=>rec(30)})()'],
+  ['nested handlers', '(()=>{function check(i){if(i%7===0)throw i;return i}return ()=>{let n=0;for(let i=0;i<200;i++){try{n+=check(i)}catch(e){n-=e}finally{n++}}return n}})()'],
+  ['nested cleanup', '(()=>{function check(x){try{if(x)throw 2;return 4}finally{x=3}}return ()=>{let n=0;for(let i=0;i<50;i++)try{n+=check(i&1)}catch(e){n+=e}return n}})()'],
+  ['spread', '()=>{let x=[1,2,3], y=[0,...x];let [a,b=5,...r]=y;return a+b+r.length}'],
+  ['primitive guards', '()=>{let z=0;for(let x of [true,false,null,undefined,0,1,{},[],NaN,"","x"]){if(x)z++;if(!x)z+=2;z+=typeof x==="string"?4:8}return z}'],
+  ['shift and remainder', '()=>{let z=0;for(let i=1;i<2000;i++)z+=((i<<5)^(i>>3)^(i>>>2))%i;return z}'],
+  ['prototype invalidation', '(()=>{const p={x:1},o=Object.create(p);return ()=>{let z=0;p.x=1;for(let i=0;i<100;i++){if(i===50){delete p.x;p.x=3}z+=o.x}return z}})()'],
+  ['transition', '()=>{let n=0;for(let i=0;i<500;i++){let p={};p.x=i;n+=p.x}return n}'],
+  ['builtin cooldown', '()=>{let m=new Map(),n=0;for(let i=0;i<500;i++){m.set(i,"AB");n+=m.get(i).toLowerCase().length}return n}'],
+  ['scope spill', '(()=>{let '+Array.from({length:160},(_,i)=>'v'+i+'='+i).join(',')+';return ()=>{let t=v159;v159++;let n='+Array.from({length:160},(_,i)=>'v'+i).join('+')+';v159=t;return n}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 try {
