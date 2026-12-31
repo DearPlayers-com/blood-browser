@@ -325,21 +325,23 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs 
 @inline(never)
 @overflow(wrap)
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    dispatch_mode<u32>(mut rt,entry)?
+    if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage {
+        return tier_dispatch(mut rt,entry)?
+    }
+    dispatch_mode(mut rt,entry,false)?
 }
 
-/// Monomorphize rather than testing a tracing flag on every ordinary
-/// interpreter instruction. Only the bench instantiates the step mode.
-@inline(never)
+/// Use the same arms for one-instruction resume and continuous execution.
+@inline(always)
 @overflow(wrap)
-priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+priv fn dispatch_mode(mut rt: Runtime, entry: u64, step:bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
     let pc = frame.pc
     let first = true
     loop {
-        if std.mem.same_type<T,u8>() {
+        if step {
             if !first {
                 rt.frames[fi].pc = pc
                 return EMPTY
@@ -907,7 +909,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                 let kind = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0 }
                 if kind == CLASS_FUNCTION {
                     let n = rt.heap[f.ix() + 2].to_u32()
-                    if !std.mem.same_type<T,u8>() && op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
+                    if !step && op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
                         fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
                         let from = (base + b + 2).to_u64()
                         let v = if rt.funcs[n].leaf != 0 {
@@ -927,7 +929,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                             continue
                         }
                     }
-                    if !std.mem.same_type<T,u8>() && op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
+                    if !step && op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
                         if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }

@@ -16,7 +16,12 @@ priv fn sample(setup: str, src: str, name: str, mut rt: js.Runtime, realm: u64) 
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
-    provide { std.Unsafe } { provide { jsjit.RunGenerated.Off, Enter, jsjit.Code, jsjit.Native, std.tasks.PoolTasks, std.sys.Host } { bench()? } }
+    provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Native, std.tasks.PoolTasks, std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "baseline" {
+            provide { Generated(true) } { bench()? }
+        } else { provide { jsjit.RunGenerated.Off } { bench()? } }
+    } }
 }
 
 priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {

@@ -1,0 +1,157 @@
+namespace js
+
+pub struct Tier {
+    pub exits:[u64;5] = [0;5]
+    pub count:[u64;18] = [0;18]
+    pub cold:u64 = 0
+    pub stress:bool = false
+    pub pinned:bool = false
+    realm:u32 = 0
+    meta:Vec<u64> = []
+    targets:Vec<u64> = []
+    heat:Vec<u32> = []
+    pages:Vec<u64> = []
+    pub bytes:u64 = 0
+    pub compile_ns:u64 = 0
+    pub ops:u64 = 0
+    launcher:u64 = 0
+    call_target:u64 = 0
+    return_target:u64 = 0
+}
+
+priv fn publish_stubs(mut cache:Tier) -> bool needs { jsjit.RunGenerated } {
+    let m = jsjit.X64.new()
+    // rdi = stack + 8*base; jmp [control+96]
+    m.emit([0x49,0x8b,0x41,88,0x48,0x8d,0x3c,0xc7,0x41,0xff,0x61,96])
+    let call_at = m.bytes.len()
+    m.native_stub()
+    let ret_at = m.bytes.len()
+    m.return_stub()
+    let p = jsjit.RunGenerated.publish(m.bytes)
+    if p == 0 { return false }
+    cache.launcher = p
+    cache.call_target = p+call_at
+    cache.return_target = p+ret_at
+    cache.pages.push(p)
+    cache.pages.push(m.bytes.len())
+    true
+}
+
+priv fn release_cache(cache:Tier) needs { jsjit.RunGenerated } {
+    let i = 0u64
+    while i < cache.pages.len() {
+        jsjit.RunGenerated.release(cache.pages[i],cache.pages[i+1])
+        i += 2
+    }
+}
+
+/// One cache per runtime, outside the JS heap. Targets are installed
+/// only for decoded PCs and stay pinned until the whole run ends.
+priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+    let f = rt.funcs[n]
+    if rt.tier.bytes >= 8_388_608 { return }
+    let start = std.perf.now_ns()
+    let plan = baseline_compile(rt,f)
+    rt.tier.compile_ns += std.perf.now_ns()-start
+    if plan.instructions == 0 { return }
+    let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
+    if p == 0 { return }
+    rt.tier.pages.push(p)
+    rt.tier.pages.push(plan.asm64.bytes.len())
+    rt.tier.bytes += plan.asm64.bytes.len()
+    rt.tier.ops += plan.instructions.to_u64()
+    while rt.tier.targets.len() < rt.code.len() { rt.tier.targets.push(0) }
+    for i in f.start..f.end {
+        let off = plan.asm64.labels[i-f.start]
+        if off < plan.asm64.bytes.len() { rt.tier.targets[i] = p+off.to_u64() }
+    }
+    let ix = n.to_u64()*4
+    while rt.tier.meta.len() < ix+4 { rt.tier.meta.push(0) }
+    let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
+        else if f.kind is .Arrow && !rt.units[f.unit].tree.is_module { 3u64 } else { 0u64 }
+    rt.tier.meta[ix] = f.start.to_u64() | (f.regs.to_u64()<<32)
+    rt.tier.meta[ix+1] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
+    rt.tier.meta[ix+2] = rt.units[f.unit].realm.to_u64() | (mode<<32)
+}
+
+
+
+pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
+    release_cache(rt.tier)
+    rt.tier = Tier {}
+}
+
+/// The outer dispatch owns mappings until it returns, including during
+/// nested native callbacks. Bench roots can pin a batch across calls.
+priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let owner = rt.tier.launcher == 0
+    if owner {
+        if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode(mut rt,entry,false)? }
+        rt.tier.realm = rt.realm
+    }
+    defer { if owner && !rt.tier.pinned { release_tier(mut rt) } }
+    let realm = rt.tier.realm
+    let hot_edge = true
+    let sampled = 0u64
+    loop {
+        let depth = rt.frames.len()
+        let frame = rt.frames[depth-1]
+        let n = frame.func
+        let pc = frame.pc
+        let info = rt.funcs[n]
+        let eligible = !rt.worlds && !info.generator && !info.async_fn && frame.flags & js.FRAME_RESUMED == 0 &&
+            !rt.host.tools.recording_coverage && rt.realm == realm && pc >= info.start && pc < info.end
+        if eligible && hot_edge {
+            while rt.tier.heat.len() <= n { rt.tier.heat.push(0) }
+            if rt.tier.heat[n] < 3 {
+                rt.tier.heat[n] += 1
+                if rt.tier.heat[n] == 3 { tier_up(mut rt,n) }
+            }
+        }
+        let ptr = if eligible && pc < rt.tier.targets.len() { rt.tier.targets[pc] } else { 0u64 }
+        let v = js.EMPTY
+        if ptr == 0 {
+            rt.tier.cold += 1
+            v = dispatch_mode(mut rt,entry,true)?
+        } else {
+            // Reserve exactly one spare record. It is not a root until
+            // committed. No GC or callbacks during the indirect borrow.
+            for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
+            let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
+            rt.tier.count[3] = depth-entry
+            rt.tier.count[4] = rt.top.to_u64()
+            rt.tier.count[5] = limit
+            rt.tier.count[6] = rt.handlers.len()
+            let global = rt.global()
+            rt.tier.count[7] = global.bits
+            rt.tier.count[11] = frame.base.to_u64()
+            rt.tier.count[12] = ptr
+            rt.tier.count[14] = rt.epoch.to_u64()
+            rt.tier.count[15] = rt.realm.to_u64()
+            rt.tier.count[16] = rt.tier.call_target
+            rt.tier.count[17] = rt.tier.return_target
+            let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
+            let packet = jsjit.RunGenerated.enter(rt.tier.launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier.count,mut rt.frames[entry..],rt.tier.meta,rt.tier.targets)
+            rt.frames.truncate(entry+rt.tier.count[3])
+            rt.top = rt.tier.count[4].to_u32()
+            if rt.tier.count[1] != 0 {
+                baseline_publish_handler(mut rt,rt.tier.count[1],rt.tier.count[2])
+                rt.tier.count[1] = 0
+            }
+            let reason = (packet>>24)&255
+            rt.tier.exits[reason] += 1
+            rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
+            if rt.tier.stress && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
+            sampled += 1
+            if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
+            v = dispatch_mode(mut rt,entry,true)?
+        }
+        if !v.is_empty() {
+            return v
+        }
+        let now = rt.frames.len()
+        hot_edge = now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc))
+    }
+    js.UNDEFINED
+}
+

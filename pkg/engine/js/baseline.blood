@@ -434,34 +434,6 @@ pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
     Baseline { asm64:move m, instructions:count, start:f.start }
 }
 
-/// Enter the very same opcode arm as ordinary interpretation. At a
-/// successful boundary the live frame (possibly a different one) owns PC.
-pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-    rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
-    baseline_step(mut rt)?
-}
-
-pub fn baseline_step(mut rt:Runtime) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    try { dispatch_mode<u8>(mut rt,0)? } catch {
-        Throw { v } => {
-            if rt.terminated || rt.handlers.is_empty() { fail Throw { v } }
-            let last = rt.handlers.len()-1
-            let h = rt.handlers[last]
-            rt.handlers.truncate(last)
-            rt.frames.truncate(h.frame.to_u64()+1)
-            rt.frames[h.frame].pc = h.pc
-            let frame = rt.frames[h.frame]
-            rt.realm = frame.realm
-            rt.top = frame.base+rt.funcs[frame.func].regs
-            rt.stack[frame.base+1] = h.env
-            rt.stack[h.dst] = v
-            if h.cleanup { rt.stack[h.dst+1] = FALSE }
-            EMPTY
-        }
-    }
-}
-
 test "baseline labels identify decoded instructions, not wide operands" {
     provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
