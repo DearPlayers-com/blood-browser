@@ -1,0 +1,6 @@
+namespace jsbench
+
+priv fn opt_stats(rt:js.Runtime) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let c = rt.tier[0].view_of()
+    std.sys.Stdio.write_out("opt_ns ${c[50]}\nopt_trials ${c[51]}\nopt_plans ${c[52]}\nopt_ops ${c[53]}\nopt_bytes ${c[54]}\nopt_spills ${c[55]}\nopt_misses ${c[56]}\nopt_entries ${c[47]}\n")?
+}

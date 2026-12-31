@@ -1,10 +1,8 @@
 namespace optbench
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host, jsjit.RunGenerated.Off } { opt_bench()? }
-}
-
-priv fn opt_bench() -> u8 needs { jsjit.RunGenerated, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    provide { std.Unsafe } { provide { std.sys.Host, Enter, jsjit.Code, jsjit.Native } { provide { jsjit.RunGenerated.Off } {
+    if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) || jsjit.Native.permitted() != 1 { return 9 }
     let args = std.os.args()
     let source = std.sys.Fs.read_text(args[0])?
     let rt = js.Runtime.new()?
@@ -30,7 +28,15 @@ priv fn opt_bench() -> u8 needs { jsjit.RunGenerated, std.sys.Fs, std.sys.Env, s
             let g = js.opt_build(rt,index,t.feedback)
             if !js.opt_verify(g) { return 3 }
             js.opt_optimize(mut g)
-            if args.len() > 1 { std.sys.Stdio.write_out(js.opt_print(g))? }
+            if args.len() > 1 && args[1] == "dump" {
+                std.sys.Stdio.write_out(js.opt_print(g))?
+                for s in t.feedback.sites {
+                    if s.number < rt.funcs.len() {
+                        let child = js.opt_build(rt,s.number,js.OptFeedback {})
+                        std.sys.Stdio.write_out("callee ${s.number} at ${s.pc}\n${js.opt_print(child)}")?
+                    }
+                }
+            }
             if !js.opt_verify(g) { return 4 }
             let r = js.opt_invoke(mut rt,f,g,mut t.feedback)?
             if !rt.same_value(r.result,expected) {
@@ -39,6 +45,24 @@ priv fn opt_bench() -> u8 needs { jsjit.RunGenerated, std.sys.Fs, std.sys.Env, s
             }
             stats.push(" ${r.checks}/${r.generic}/${r.entered}/${r.resume}")
         }
+        let force = args.len() < 2 || args[1] != "normal"
+        provide { Generated(true,true) } {
+            js.opt_init(mut rt)
+            rt.tier[0][27] = 1
+            rt.tier[0][26] = 1
+            if force { rt.tier[0][57] = 1 }
+            if args.len() > 1 && args[1] == "miss" { rt.tier[0][58] = 1 }
+            for obs in t.feedback.sites {
+                if obs.target != 0 { js.opt_remember(mut rt,js.OptObservation { func:obs.func,pc:obs.pc,target:obs.target,number:obs.number }) }
+            }
+            defer { js.release_tier(mut rt) }
+            let native = rt.call_open(f,js.UNDEFINED,[])?
+            if !rt.same_value(native,expected) {
+                std.sys.Stdio.eprintln("machine mismatch: ${rt.to_text(expected)?} vs ${rt.to_text(native)?}")
+                return 8
+            }
+            stats.push(" ${rt.tier[0][47]}/${rt.tier[0][56]}/${rt.tier[0][61]}/${rt.tier[0][60]}/${rt.tier[0][55]}")
+        }
         std.sys.Stdio.write_out("${rt.to_text(expected)?} $metrics$stats\n")?
         0
     } catch {
@@ -46,3 +70,4 @@ priv fn opt_bench() -> u8 needs { jsjit.RunGenerated, std.sys.Fs, std.sys.Env, s
         _ => ?
     }
 }
+    } } }

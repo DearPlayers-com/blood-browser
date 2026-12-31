@@ -40,9 +40,9 @@ def build(binary):
     project.mkdir()
     manifest = project / 'package.blood'
     try:
-        manifest.write_text('Package { name: "optbench", entry: "optbench.main", caps: [.Fs, .Stdio, .Env], deps: [Dep { name: "engine" }] }\n')
+        manifest.write_text('Package { name: "optbench", entry: "optbench.main", caps: [.Fs, .Stdio, .Env], ffi: Ffi { symbols: ["@indirect"] }, deps: [Dep { name: "jsjit", allow_ffi: true }, Dep { name: "engine" }] }\n')
         census.write_text((HERE / 'census.blood.in').read_text() + '\n' + body + '\n')
-        driver.write_text((HERE / 'driver.blood.in').read_text())
+        driver.write_text((HERE / 'driver.blood.in').read_text() + (BENCH / 'generated.blood').read_text().split('namespace jsbench')[1])
         subprocess.run(['blood','build','optbench.main','-o',binary], cwd=ROOT, check=True)
     finally:
         census.unlink(missing_ok=True)

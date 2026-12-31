@@ -17,9 +17,13 @@ priv fn opt_pair(src: str, fail_inside: bool = false, train: bool = false) needs
         let inline = false
         for turn in 0..3 {
             let g = opt_build(rt,index,feedback)
+            // Simulate a first monomorphic compilation before seeing secondary shapes.
+            if fail_inside { for i in 0..g.poly.len() { for k in 1..4 { g.poly[i].shapes[k] = 0 } } }
             assert opt_verify(g)
             opt_optimize(mut g)
             assert opt_verify(g)
+            let code = opt_compile(g,[])
+            assert code.ops <= g.blocks.len()
             let run = opt_invoke(mut rt,f,g,mut feedback)?
             assert rt.same_value(run.result,expected)
             assert rt.frames.is_empty() && rt.handlers.is_empty()
@@ -117,18 +121,68 @@ test "SSA midpoint numeric to nonnumeric" {
     }
 }
 
-test "SSA midpoint object and element changes" {
+test "SSA midpoint object 1" {
     provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let x={v:2},t=0;for(let i=0;i<9;i++){if(i===4)x.z=1;t+=x.v}return t}",true)?
+    }
+}
+
+test "SSA midpoint object 2" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let x={v:0};for(let i=0;i<9;i++){if(i===4)x={a:1,v:7};x.v=i}return x.v}",true)?
+    }
+}
+
+test "SSA midpoint object 3" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a={v:2},b={z:0,v:5},t=0;for(let i=0;i<9;i++){let p=i===4?b:a;t+=p.v}return t}",true)?
+    }
+}
+
+test "SSA midpoint object 4" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3,4],t=0;for(let i=0;i<6;i++)t+=a[i]||0;return t}",true)?
+    }
+}
+
+test "SSA midpoint object 5" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3,4],t=0;for(let i=3;i>=-2;i--)t+=a[i]||0;return t}",true)?
+    }
+}
+
+test "SSA midpoint object 6" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,,4],t=0;for(let i=0;i<4;i++)t+=a[i]||8;return t}",true)?
+    }
+}
+
+test "SSA midpoint object 7" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3],t=0;for(let i=0;i<6;i++){let k=i===4?'1':0;t+=a[k]}return t}",true)?
+    }
+}
+
+test "SSA midpoint object 8" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3];for(let i=0;i<6;i++)a[i]=i+5;return a.length+a[5]}",true)?
+    }
+}
+
+test "SSA midpoint object 9" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3,4];for(let i=0;i<4;i++){if(i===2)a.length=2;a[i]=i+1}return a[3]}",true)?
+    }
+}
+
+test "SSA midpoint object 10" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3],t=0;for(let i=0;i<6;i++){if(i===3)a='abc';t+=a.length}return t}",true)?
+    }
+}
+
+test "SSA midpoint object 11" {
+    provide { jsjit.RunGenerated.Off } {
     opt_pair("()=>{let a=[1,2,3],t=0;for(let i=0;i<6;i++){if(i===3)a={0:7};t+=a[0]}return t}",true)?
     }
 }
