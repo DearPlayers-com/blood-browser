@@ -55,6 +55,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+          cache-dependency-path: |
+            apps/web/package-lock.json
+            tests/cdp/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run lint
+      - run: npm ci --prefix ../../tests/cdp --ignore-scripts --no-audit --no-fund
+      - run: npm run check -- --test
