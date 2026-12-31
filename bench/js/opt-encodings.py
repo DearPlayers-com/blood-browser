@@ -42,6 +42,11 @@ for dst,src in [(13,14),(3,12),(15,5),(3,5)]:
         for op,value in [(0x81,imm),(0x83,b'\x05')]:
             forms.add(bytes(([0x41] if dst>7 else [])+[op,0xc0|(group<<3)|(dst&7)])+value)
     forms.add(bytes([0x48|((dst>>3)<<2)|((src>>3)<<1),0x8b,0x44|((dst&7)<<3),0xc2|((src&7)<<3),24]))
+for dst,src in [(2,3),(10,5),(3,12),(15,14)]:
+    rex = 0x40 | (dst>>3)<<2 | src>>3
+    for prefix,ops in [(0x66,[0x28,0x2e,0xef]),(0xf2,[0x2a,0x58,0x5c,0x59,0x5e])]:
+        for op in ops:
+            forms.add(bytes([prefix]+([rex] if rex!=0x40 else [])+[0x0f,op,0xc0|((dst&7)<<3)|(src&7)]))
 with tempfile.TemporaryDirectory() as d:
     p = Path(d)/'data'
     rows = []

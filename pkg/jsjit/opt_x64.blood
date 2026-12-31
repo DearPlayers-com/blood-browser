@@ -84,3 +84,21 @@ test "optimizer ALU and indexed register operands" {
     assert want.len() == m.bytes.len()
     for i in 0..want.len() { assert m.bytes[i] == want[i] }
 }
+
+/// XMM register forms: 66 prefix for MOVAPD/UCOMISD/PXOR, F2
+/// for scalar arithmetic and signed dword conversion.
+pub fn X64.sse_reg(mut m:X64,prefix:u8,op:u8,dst:u32,src:u32) {
+    m.bytes.push(prefix)
+    if dst >= 8 || src >= 8 { m.bytes.push(0x40 | ((dst>>3)<<2).to_u8() | (src>>3).to_u8()) }
+    m.emit([0x0f,op,0xc0 | ((dst&7)<<3).to_u8() | (src&7).to_u8()])
+}
+
+test "optimizer SSE registers, including the high bank" {
+    let m = X64.new()
+    m.sse_reg(0x66,0xef,13,13)
+    m.sse_reg(0xf2,0x2a,13,15)
+    m.sse_reg(0xf2,0x58,3,13)
+    let want:Vec<u8> = [0x66,0x45,0x0f,0xef,0xed,0xf2,0x45,0x0f,0x2a,0xef,0xf2,0x41,0x0f,0x58,0xdd]
+    assert want.len() == m.bytes.len()
+    for i in 0..want.len() { assert m.bytes[i] == want[i] }
+}

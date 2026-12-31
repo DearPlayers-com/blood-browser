@@ -31,7 +31,7 @@ priv fn opt_homes(g:OptGraph,mut raw:Vec<u8>,mut same:Vec<u32>) {
     }
     for n in g.nodes {
         if n.dead { continue }
-        if n.x != NIL && !(raw[n.x] == 1 && (n.op is .Int || n.op is .Unbox && n.rep is .I32)) &&
+        if n.x != NIL && !(raw[n.x] == 1 && (n.op is .Int | .Unbox)) &&
             !(raw[n.x] == 2 && n.op is .Number) { raw[n.x] = 0 }
         if n.y != NIL && !(n.op is .Int | .Number) { raw[n.y] = 0 }
         if n.z != NIL { raw[n.z] = 0 }
@@ -61,7 +61,7 @@ priv fn opt_homes(g:OptGraph,mut raw:Vec<u8>,mut same:Vec<u32>) {
         for id in g.blocks[b].code {
             let n = g.nodes[id]
             if n.dead || n.x == NIL || g.nodes[n.x].op is .Constant | .Input { continue }
-            if (n.op is .Box && raw[id] != 0) || (raw[n.x] != 0 && n.op is .Int | .Number | .Unbox) ||
+            if (n.op is .Box && raw[id] != 0) || ((raw[n.x] == 1 && n.rep is .I32 || raw[n.x] == 2 && n.rep is .F64) && n.op is .Int | .Number | .Unbox) ||
                 n.op is .Present | .Bounds {
                 same[id] = if same[n.x] == NIL { n.x } else { same[n.x] }
             }

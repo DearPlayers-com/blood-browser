@@ -333,7 +333,34 @@ priv fn opt_select(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> boo
 priv fn opt_direct(mut m:jsjit.X64,g:OptGraph,a:OptAlloc,id:u32,miss:u32) -> bool {
     let n = g.nodes[id]
     let dst = a.loc[id]
-    if dst >= 16 || n.x == NIL { return false }
+    if n.x == NIL { return false }
+    if dst >= 16 && dst < 32 && n.rep is .F64 {
+        let reg = dst-16
+        if n.op is .Unbox {
+            let from = a.loc[n.x]
+            if from >= 16 { opt_read(mut m,g,a,n.x,0); from = 0 }
+            // CVTSI2SD preserves the upper lane. Break its false dependency
+            // on the previous iteration before converting the low dword.
+            m.sse_reg(0x66,0xef,reg,reg)
+            m.sse_reg(0xf2,0x2a,reg,from)
+            return true
+        }
+        if n.op is .Arithmetic {
+            let left = a.loc[n.x]
+            let right = a.loc[n.y]
+            if left < 16 || left >= 32 || right < 16 || right >= 32 { return false }
+            m.sse_reg(0x66,0x28,reg,left-16)
+            m.sse_reg(0xf2,match n.imm { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e },reg,right-16)
+            m.sse_reg(0x66,0x2e,reg,reg)
+            let done = m.label()
+            m.jump(11,done)
+            m.imm(0,NAN.bits)
+            m.lane(false,0,reg)
+            m.bind(done)
+            return true
+        }
+    }
+    if dst >= 16 { return false }
     let x = a.loc[n.x]
     if n.op is .Slot && x < 16 && n.imm < 16 {
         m.field(dst,x,n.imm)

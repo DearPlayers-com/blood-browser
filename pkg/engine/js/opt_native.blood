@@ -53,6 +53,10 @@ priv fn opt_edge_code(mut m: jsjit.X64, g: OptGraph, a: OptAlloc, from: u32, to:
         for other in pending {
             if a.loc[g.blocks[from].out[g.nodes[other].imm]] == a.loc[id] { hazard = true; break }
         }
+        if !hazard && a.loc[id] >= 16 && a.loc[id] < 32 && a.loc[src] >= 16 && a.loc[src] < 32 {
+            m.sse_reg(0x66,0x28,a.loc[id]-16,a.loc[src]-16)
+            continue
+        }
         if !hazard && a.loc[id] < 16 && a.loc[src] < 16 {
             m.gp(a.loc[id],a.loc[src])
             continue
