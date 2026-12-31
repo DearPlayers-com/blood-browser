@@ -6,7 +6,7 @@ namespace js
 pub fn init_tier(mut rt:Runtime) {
     if !rt.tier.is_empty() { return }
     rt.tier.push(Vec.filled<u64>(44,0))
-    for _ in 0..5 { rt.tier.push([]) }
+    for _ in 0..6 { rt.tier.push([]) }
 }
 
 priv fn publish_stubs(mut cache:Vec<Vec<u64>>) -> bool needs { jsjit.RunGenerated } {
@@ -63,6 +63,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     let counter = 44+n.to_u64()*4
     while rt.tier[0].len() < counter+4 { rt.tier[0].push(0) }
     rt.tier[0][counter+3] = rt.tier[4].len()
+    rt.tier[6].push(n.to_u64())
     rt.tier[0][38] += 1
     rt.tier[4].push(p)
     rt.tier[4].push(plan.asm64.bytes.len())
@@ -111,7 +112,25 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 
 
 pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
-    rt.tier[0][0] = tier_attempts(rt)
+    // Keep only reusable storage and heat between page turns. Reset
+    // every pointer and descriptor before releasing executable memory.
+    let live = rt.tier[6].len()
+    rt.tier[0][0] = rt.tier[0][41]
+    for j in 0..live {
+        let n = rt.tier[6][j]
+        let counter = 44+n*4
+        let attempts = rt.tier[0][counter]
+        rt.tier[0][0] += attempts
+        if rt.tier[3][n] == 3 {
+            let f = rt.funcs[n]
+            for at in f.start..f.end { rt.tier[2][at] = 0 }
+            for k in 0..8 { rt.tier[1][n*8+k] = 0 }
+            // Avoid repeatedly compiling a function for only a few
+            // instructions at each event. Hot loops quickly requalify.
+            rt.tier[3][n] = if attempts < 512 { 67 } else { 0 }
+        }
+        for k in 0..4 { rt.tier[0][counter+k] = 0 }
+    }
     if rt.tier[0][27] == 0 {
         while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
         rt.host.jit_stats[9] += rt.tier[0][0]
@@ -126,7 +145,9 @@ pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
         rt.host.jit_stats[22] += rt.tier[0][25]
     }
     release_cache(rt.tier)
-    rt.tier.clear()
+    rt.tier[4].clear()
+    rt.tier[6].clear()
+    for k in 0..44 { rt.tier[0][k] = 0 }
 }
 
 /// Cold interception points: activation entry, backedge and return.
@@ -140,6 +161,7 @@ priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit
         rt.host.tools.recording_coverage || rt.realm != rt.units[info.unit].realm ||
         pc < info.start || pc >= info.end { return false }
     if rt.tier.is_empty() { init_tier(mut rt) }
+    rt.tier[0][35] = 1
     if rt.tier[0][32] != 0 && rt.tier[0][28] != rt.realm { return false }
     if heat {
         while rt.tier[3].len() <= n { rt.tier[3].push(0) }

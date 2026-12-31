@@ -298,7 +298,7 @@ priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { j
 priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     // Keep counters and cooldowns across throws handled in this
     // activation. A nested call borrows the outer mapping lease.
-    let lease = rt.tier.is_empty() && jsjit.RunGenerated.enabled()
+    let lease = jsjit.RunGenerated.enabled() && (rt.tier.is_empty() || (rt.tier[0][27] == 0 && rt.tier[0][35] == 0))
     defer { if lease && !rt.tier.is_empty() { release_tier(mut rt) } }
     loop {
         let result = try dispatch(mut rt, depth)
