@@ -89,7 +89,10 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
         return rx_split(mut rt, splitter, text, unicode, limit, ctor == rt.proto(F_REGEXP))?
     }
     if id == 10 && !global { return rx_exec(mut rt, o, text)? }
-    if id == 13 && !rt.is_callable(arg) && ordinary_exec(rt, o) && plain_flags(mut rt, o).is_some() {
+    // A getter (or its result's coercion) can restore the descriptors
+    // before this check. Only elide exec for the flags actually observed.
+    if id == 13 && !rt.is_callable(arg) && ordinary_exec(rt, o) &&
+        plain_flags(mut rt, o) is .Some(compiled) && flags == compiled {
         let fast_rep = rx_replace_fast_plain(mut rt, o, text, replacement, global, unicode)?
         if !fast_rep.is_empty() { return fast_rep }
     }

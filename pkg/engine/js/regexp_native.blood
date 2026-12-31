@@ -100,23 +100,34 @@ priv fn rx_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
     true
 }
 
+/// Bypassing Get(flags) requires both the aggregate getter and every
+/// getter it would call. Inspect descriptors only, never invoke user code.
+priv fn rx_flag_getters_clean(rt: Runtime) -> bool {
+    let proto = rt.proto(P_REGEXP).ix()
+    if rt.heap[proto] & HF_LAZY != 0 { return false }
+    let m = rt.heap[rt.proto(F_REGEXP).ix() + 2] & 4095
+    let shape = rt.shape_of(proto)
+    for i in 0..RX_FLAG_KEYS.len() + 1 {
+        let key = if i == 0 { js.sym.FLAGS } else { RX_FLAG_KEYS[i - 1] }
+        let id = if i == 0 { 5u64 } else { 30 + i - 1 }
+        let pos = rt.find_prop(shape, key)
+        if pos == NIL { return false }
+        let p = rt.prop_at(shape, pos)
+        if p.flags & ACCESSOR == 0 { return false }
+        let f = Value { bits: rt.heap[rt.heap[rt.slot_at(proto, shape, p.slot)].to_u32() + 1] }
+        if rt.class_of(f) != CLASS_NATIVE || rt.heap[f.ix() + 2] >> 40 != rt.realm.to_u64() ||
+            rt.heap[f.ix() + 2] & 0xFFF_FFFF != (m | (id << 12)) { return false }
+    }
+    true
+}
+
 /// The flags of a regular expression that has no properties of its own, while the getters that spell them
 /// are the original ones. `replace`, `split` and `matchAll` ask for them on every call.
 priv fn plain_flags(mut rt: Runtime, o: Value) -> Option<Value> {
     let proto = rt.proto(P_REGEXP).ix()
     if rt.class_of(o) != CLASS_REGEXP { return .None }
     let own = rt.shapes[rt.shape_of(o.ix())]
-    if own.count != 1 || own.proto != proto { return .None }
-    let m = rt.heap[rt.proto(F_REGEXP).ix() + 2] & 4095
-    let shape = rt.shape_of(proto)
-    for i in 0..RX_FLAG_KEYS.len() {
-        let pos = rt.find_prop(shape, RX_FLAG_KEYS[i])
-        if pos == NIL { return .None }
-        let p = rt.prop_at(shape, pos)
-        if p.flags & ACCESSOR == 0 { return .None }
-        let f = Value { bits: rt.heap[rt.heap[rt.slot_at(proto, shape, p.slot)].to_u32() + 1] }
-        if rt.class_of(f) != CLASS_NATIVE || rt.heap[f.ix() + 2] & 0xFFF_FFFF != m | ((30 + i) << 12) { return .None }
-    }
+    if own.count != 1 || own.proto != proto || !rx_flag_getters_clean(rt) { return .None }
     let flags = rt.hidden(o, 1)
     if !flags.is_string() { return .None }
     // They were given in any order, but are read in this one.

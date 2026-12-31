@@ -294,3 +294,55 @@ test "case pair test preserves statics, custom exec and lastIndex" {
         s + ':' + g.exec('abAB').index + ':' + g.lastIndex + ':' + g.test('ab') + ':' + g.lastIndex
     """, "Ab:xx:false:2:4:false:0")?
 }
+
+test "replace honors overridden flags even when the getter restores itself" {
+    verify_script("""
+        Object.defineProperty(RegExp.prototype,'flags',{value:'i',configurable:true});
+        let r=/a/gi; r.lastIndex=1;
+        r[Symbol.replace]('aA','x')+':'+r.lastIndex
+    """, "ax:2")?
+    verify_script("""
+        let p=RegExp.prototype, original=Object.getOwnPropertyDescriptor(p,'flags');
+        let r=/a/gi, alias=r, reads=0;
+        Object.defineProperty(p,'flags',{configurable:true,get(){
+            reads++; Object.defineProperty(p,'flags',original);
+            alias.lastIndex=1;
+            return 'i'
+        }});
+        'aA'.replace(r,'x')+':'+r.lastIndex+':'+reads
+    """, "ax:2:1")?
+    verify_script("""
+        let r=/a/gi, reads=0;
+        Object.defineProperty(r,'flags',{configurable:true,get(){
+            reads++; delete this.flags; this.lastIndex=1; return 'i'
+        }});
+        r[Symbol.replace]('aA','x')+':'+r.lastIndex+':'+reads
+    """, "ax:2:1")?
+}
+
+test "symbol replace uses the flags read before a descriptor was restored" {
+    verify_script("""
+        let p=RegExp.prototype, original=Object.getOwnPropertyDescriptor(p,'flags');
+        let r=/a/gi, reads=0;
+        Object.defineProperty(p,'flags',{configurable:true,get(){
+            reads++;
+            Object.defineProperty(p,'flags',original);
+            this.lastIndex=1;
+            return 'i'
+        }});
+        r[Symbol.replace]('aA','x')+':'+r.lastIndex+':'+reads
+    """, "ax:2:1")?
+}
+
+test "literal replace guard requires the intrinsic flags getter" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    assert rx_proto_replace_clean(rt)
+    let _ = rt.eval_script("""
+        let p=RegExp.prototype, original=Object.getOwnPropertyDescriptor(p,'flags');
+        Object.defineProperty(p,'flags',{configurable:true,get(){throw 'unexpected read'}})
+    """, "override")?
+    assert !rx_proto_replace_clean(rt)
+    let _ = rt.eval_script("Object.defineProperty(p,'flags',original)", "restore")?
+    assert rx_proto_replace_clean(rt)
+}

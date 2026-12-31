@@ -52,7 +52,7 @@ priv fn decode_regexp_lit_op(rt: Runtime, pc: u32, end: u32) -> (bool, u32, u32,
 @inline
 priv fn rx_proto_replace_clean(rt: Runtime) -> bool {
     let proto = rt.proto(P_REGEXP).ix()
-    if rt.heap[proto] & HF_LAZY != 0 { return false }
+    if !rx_flag_getters_clean(rt) { return false }
     let pshape = rt.shape_of(proto)
     let pos = rt.find_prop(pshape, js.sym.AT_REPLACE)
     if pos == NIL { return false }
