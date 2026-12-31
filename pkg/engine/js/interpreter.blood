@@ -330,6 +330,14 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs 
 @overflow(wrap)
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage {
+        // An ordinary entry stays in the interpreter until an actual
+        // published target exists. No setup, mapping or step per fetch.
+        let fi = rt.frames.len()-1
+        let start = rt.frames[fi].pc
+        if !tier_ready(mut rt,fi,start,true) {
+            let value = dispatch_mode<u16>(mut rt,entry)?
+            if !value.is_empty() { return value }
+        }
         return tier_dispatch(mut rt,entry)?
     }
     dispatch_mode<u32>(mut rt,entry)?
@@ -346,22 +354,14 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
     let pc = frame.pc
     let step = std.mem.same_type<T,u8>()
     let cold = std.mem.same_type<T,u16>()
-    let initial = fi
-    let retired = cold && frame.func < rt.tier[3].len() && rt.tier[3][frame.func] > 3
-    let number = frame.func
-    let previous = NIL
-    let ticks = 0u64
-    defer { if cold { rt.tier[0][25] += ticks } }
+    let first = true
     loop {
-        // The ordinary specialization has neither a step flag nor a
-        // counter. Cold tier code stays here until a call/return or edge.
-        if step || cold {
-            if previous != NIL && (step || fi < initial || (!retired && (fi != initial || frame.func != number || pc <= previous))) {
+        if step {
+            if !first {
                 rt.frames[fi].pc = pc
                 return EMPTY
             }
-            previous = pc
-            ticks += 1
+            first = false
         }
         let ins = 0u32
         let op = 0u32
@@ -498,6 +498,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                     rt.frames[fi].pc = pc
                     if binary(mut rt, 16, left, right)? == TRUE { pc = b }
                 }
+                if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
             }
             STEP_LOCAL => {
                 let x = rt.stack[dst]
@@ -527,6 +528,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
+                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
             }
             REJECT_ASYNC => {
                 let g = frame.new_target
@@ -563,6 +565,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                             rt.refuel()
                         }
                     }
+                    if cold && b < pc && tier_ready(mut rt,fi,b,true) { return EMPTY }
                     pc = b
                 }
             }
@@ -639,6 +642,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                             rt.stack[base + ((c >> 8) & 255)] = limit
                             rt.fuel -= 1
                             pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
+                            if cold && next < limit.as_int() && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                         }
                     }
                     continue
@@ -668,6 +672,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         rt.frames[fi].pc = pc
                         if binary(mut rt, 18, left, right)? == TRUE { pc = b }
                     }
+                    if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                     continue
                 }
                 if (ins >> 8) & 255 == SWITCH {
@@ -1007,6 +1012,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                             fi += 1
                             base = top
                             pc = frame.pc
+                            if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                             continue
                         }
                         push_frame(mut rt, args, c, target, dst)?
@@ -1015,6 +1021,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                     frame = rt.frames[fi]
                     base = frame.base
                     pc = frame.pc
+                    if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                 } else if kind == CLASS_NATIVE {
                     if op != NEW {
                         let q = quick_number(rt, f)
@@ -1070,6 +1077,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         frame = rt.frames[fi]
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                     } else {
                         let result = native_window(mut rt, f, base + b + 2, c, target)?
                         rt.stack[dst] = result
@@ -1096,6 +1104,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
                         continue
                     }
                     if frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
@@ -1108,6 +1117,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
                         continue
                     }
                 }
@@ -1177,6 +1187,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
+                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
             }
             RAISE => {
                 if b == 1 { fail rt.reference_error("Invalid left-hand side in assignment") }

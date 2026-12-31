@@ -129,17 +129,42 @@ pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
     rt.tier.clear()
 }
 
-/// The outer dispatch owns mappings until it returns, including during
-/// nested native callbacks. Bench roots can pin a batch across calls.
-priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    init_tier(mut rt)
-    let owner = rt.tier[0][32] == 0
-    if owner {
-        if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode<u32>(mut rt,entry)? }
-        rt.tier[0][28] = rt.realm.to_u64()
+/// Cold interception points: activation entry, backedge and return.
+/// Isolated worlds share the runtime, not the realm or its intrinsics.
+/// A batch can use only functions from its originating realm.
+priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit.RunGenerated } {
+    let frame = rt.frames[fi]
+    let n = frame.func
+    let info = rt.funcs[n]
+    if frame.flags & FRAME_RESUMED != 0 || info.async_fn || info.generator ||
+        rt.host.tools.recording_coverage || rt.realm != rt.units[info.unit].realm ||
+        pc < info.start || pc >= info.end { return false }
+    if rt.tier.is_empty() { init_tier(mut rt) }
+    if rt.tier[0][32] != 0 && rt.tier[0][28] != rt.realm { return false }
+    if heat {
+        while rt.tier[3].len() <= n { rt.tier[3].push(0) }
+        if rt.tier[3][n] > 3 {
+            rt.tier[3][n] -= 1
+            if rt.tier[3][n] == 3 { rt.tier[3][n] = 0 }
+            return false
+        }
+        if rt.tier[3][n] < 3 {
+            rt.tier[3][n] += 1
+            if rt.tier[3][n] != 3 { return false }
+            if rt.tier[0][32] == 0 {
+                if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return false }
+                rt.tier[0][28] = rt.realm.to_u64()
+            }
+            tier_up(mut rt,n)
+        }
     }
-    let realm = rt.tier[0][28].to_u32()
-    let hot_edge = true
+    if pc >= rt.tier[2].len() || rt.tier[2][pc] == 0 { return false }
+    rt.frames[fi].pc = pc
+    true
+}
+
+priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let hot_edge = false
     let sampled = 0u64
     let profiling = jsjit.RunGenerated.profiling()
     let last = 0u64
@@ -149,20 +174,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let frame = rt.frames[depth-1]
         let n = frame.func
         let pc = frame.pc
-        let info = rt.funcs[n]
-        let eligible = !rt.worlds && !info.generator && !info.async_fn && frame.flags & js.FRAME_RESUMED == 0 &&
-            !rt.host.tools.recording_coverage && rt.realm == realm && pc >= info.start && pc < info.end
-        if eligible && hot_edge {
-            while rt.tier[3].len() <= n { rt.tier[3].push(0) }
-            if rt.tier[3][n] > 3 {
-                rt.tier[3][n] -= 1
-                if rt.tier[3][n] == 3 { rt.tier[3][n] = 0 }
-            } else if rt.tier[3][n] < 3 {
-                rt.tier[3][n] += 1
-                if rt.tier[3][n] == 3 { tier_up(mut rt,n) }
-            }
-        }
-        let ptr = if eligible && pc < rt.tier[2].len() { rt.tier[2][pc] } else { 0u64 }
+        let ptr = if tier_ready(mut rt,depth-1,pc,hot_edge) { rt.tier[2][pc] } else { 0u64 }
         let v = js.EMPTY
         if ptr == 0 {
             stamp = 0
@@ -240,7 +252,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             return v
         }
         let now = rt.frames.len()
-        hot_edge = ptr == 0 || now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc))
+        hot_edge = ptr != 0 && (now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc)))
     }
     js.UNDEFINED
 }
