@@ -1,7 +1,7 @@
 // Use Node's default discovery and native reporter. A clean process exit alone
 // also accepts empty files, skips and todos, which aren't a full web gate.
 import { globSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
 
@@ -31,7 +31,7 @@ const seen = new Set();
 // Snapshot Node's default JS/TS test patterns. Each worker must finish:
 // a helper can exit(0) after one pass without emitting a file summary.
 const files = globSync('**/{test,test/**/*,test-*,*[._-]test}.{js,mjs,cjs,ts,mts,cts}', {
-  exclude: ['**/node_modules/**'],
+  exclude: (path) => path.split(sep).includes('node_modules'),
 });
 const pending = new Set(files.map((file) => resolve(file)));
 const stream = run({ files });
@@ -48,7 +48,8 @@ stream.on('test:pass', ({ name, file, nesting, details, skip, todo }) => {
     console.error('Skipped or pending:', file, name);
     invalid = true;
   }
-  if (details.type !== 'test') return;
+  // Earlier Node 22 releases mark suites but omit type for ordinary tests.
+  if ((details.type ?? 'test') !== 'test') return;
   const key = JSON.stringify([file, ...ancestry.slice(0, nesting), name]);
   if (seen.has(key)) {
     console.error('Duplicate test:', file, name);
@@ -57,6 +58,7 @@ stream.on('test:pass', ({ name, file, nesting, details, skip, todo }) => {
   seen.add(key);
   if (file === bench && nesting === 0) required.delete(name);
 });
+let summarized = false;
 stream.on('test:summary', ({ file, success, counts }) => {
   if (!success || !counts.tests || counts.passed !== counts.tests || counts.skipped || counts.todo) {
     console.error('Incomplete test run:', file ?? 'web', counts);
@@ -69,6 +71,7 @@ stream.on('test:summary', ({ file, success, counts }) => {
     }
     return;
   }
+  summarized = true;
   for (const path of pending) console.error('Missing test file summary:', path);
   for (const name of required) console.error('Missing bench.test.mjs case:', name);
   if (seen.size !== counts.tests) console.error('Unique completions:', seen.size, 'expected:', counts.tests);
@@ -76,5 +79,8 @@ stream.on('test:summary', ({ file, success, counts }) => {
     process.exitCode = 0;
     console.log('Web Node suite complete');
   }
+});
+stream.on('end', () => {
+  if (!summarized) console.error('Missing node:test summary; cannot verify all test files completed.');
 });
 stream.compose(spec).pipe(process.stdout);

@@ -35,7 +35,11 @@ function chromeComplete(out) {
 const run = (name) => new Promise((ok) => {
   let out = '';
   const from = Date.now();
-  const p = spawn('npm', ['run', '--silent', name], { env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' } });
+  // Use npm's JS entry point, not the Windows npm.cmd shim or a shell.
+  const cli = process.env.npm_execpath;
+  const p = spawn(cli ? process.execPath : 'npm', [...(cli ? [cli] : []), 'run', '--silent', name], {
+    env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' },
+  });
   p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d));
   p.on('close', (code, signal) => {
     const passed = code === 0 &&
