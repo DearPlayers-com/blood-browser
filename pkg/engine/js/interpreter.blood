@@ -93,7 +93,7 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
     let name: str = if given == "" { name0.clone() } else { given }
     // What `eval` and `Function` make may escape and import later, after the caller is gone.
     if (name0 == "<eval>" || name0 == "<Function>") && !rt.frames.is_empty() {
-        let caller = rt.funcs[rt.frames[rt.frames.len() - 1].func].unit
+        let caller = rt.funcs[rt.frame_slots[rt.frame_depth - 1].func].unit
         let referrer = rt.modules.referrers.get(caller) ?? caller
         rt.modules.referrers.insert(unit, referrer)
     }
@@ -217,10 +217,10 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     let info = rt.funcs[number]
     rt.realm = rt.units[info.unit].realm
     let base = rt.top
-    if rt.frames.len() >= 16384 || base.to_u64() + info.regs.to_u64() > rt.max_stack {
+    if rt.frame_depth >= 16384 || base.to_u64() + info.regs.to_u64() > rt.max_stack {
         fail rt.range_error("Maximum call stack size exceeded")
     }
-    if rt.recursion_guard && rt.frames.len() >= 16000 {
+    if rt.recursion_guard && rt.frame_depth >= 16000 {
         fail rt.range_error("Maximum call stack size exceeded")
     }
     let this = rt.stack[args + 1]
@@ -262,7 +262,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     let async = info.async_fn && !info.generator
     let owner = if async { start_async(mut rt) } else { target }
     record_hit(mut rt, number)
-    rt.frames.push(Frame {
+    rt.enter_frame(Frame {
         pc: info.start + copied, base, first_site: info.first_site, func: number, dst, argc, args: args + 2, handler: rt.handlers.len().to_u32()
         flags: if async { FRAME_RESUMED } else if target.is_object() { FRAME_CONSTRUCT } else { 0 }, realm: rt.realm, new_target: owner
         caller_realm: if target.is_object() { caller_realm } else { 0 }
@@ -270,13 +270,13 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
 }
 
 priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value fails { Throw } {
-    let depth = rt.frames.len()
+    let depth = rt.frame_depth
     let previous = rt.realm
     defer { rt.realm = previous }
     let handler = rt.handlers.len()
     let top = rt.top
     defer {
-        rt.frames.truncate(depth)
+        rt.leave_frames(depth)
         rt.handlers.truncate(handler)
         rt.top = top
     }
@@ -305,14 +305,14 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
                 let last = rt.handlers.len() - 1
                 let h = rt.handlers[last]
                 rt.handlers.truncate(last)
-                rt.frames.truncate(h.frame.to_u64() + 1)
-                rt.frames[h.frame].pc = h.pc
-                let frame = rt.frames[h.frame]
+                rt.leave_frames((h.target >> 32) + 1)
+                rt.frame_slots[h.target >> 32].pc = h.target.to_u32()
+                let frame = rt.frame_slots[h.target >> 32]
                 rt.realm = frame.realm
                 rt.top = frame.base + rt.funcs[frame.func].regs
                 rt.stack[frame.base + 1] = h.env
-                rt.stack[h.dst] = e.v
-                if h.cleanup { rt.stack[h.dst + 1] = FALSE }
+                rt.stack[h.destination()] = e.v
+                if h.is_cleanup() { rt.stack[h.destination() + 1] = FALSE }
             }
         }
     }
@@ -325,13 +325,18 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
 @inline(never)
 @overflow(wrap)
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
-    let fi = rt.frames.len() - 1
-    let frame = rt.frames[fi]
+    let fi = rt.frame_depth - 1
+    let frame = rt.frame_slots[fi]
     let base = frame.base
     let pc = frame.pc
     loop {
         let ins = rt.code[pc]
         pc += 1
+        // The narrow move needs neither a third operand nor wide decoding.
+        if ins & 255 == MOV {
+            rt.stack[base + (ins >> 8 & 255)] = rt.stack[base + (ins >> 16 & 255)]
+            continue
+        }
         let op = ins & 127
         let a = (ins >> 8) & 255
         let b = (ins >> 16) & 255
@@ -363,11 +368,16 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             if x.is_int() && y.is_int() {
                 let left = x.as_int()
                 let right = y.as_int()
+                if k == 0 {
+                    let sum = left.to_i64() + right.to_i64()
+                    rt.stack[dst] = if sum.to_i32().to_i64() == sum { Value.int(sum.to_i32()) } else { Value.double(sum.to_f64()) }
+                    continue
+                }
                 result = match k {
-                    0 | 1 | 2 => {
+                    1 | 2 => {
                         let l = left.to_i64()
                         let r = right.to_i64()
-                        let n = if k == 0 { l + r } else if k == 1 { l - r } else { l * r }
+                        let n = if k == 1 { l - r } else { l * r }
                         if k == 2 && n == 0 && (left | right) < 0 { Value.double(-0.0) }
                         else if n.to_i32().to_i64() == n { Value.int(n.to_i32()) }
                         else { Value.double(n.to_f64()) }
@@ -412,7 +422,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 }
             } else if k >= 12 && k < 16 { result = quick_equal(rt, k, x, y) }
             if result.is_empty() {
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 result = binary(mut rt, k, x, y)?
             }
             if !branch { rt.stack[dst] = result }
@@ -425,13 +435,13 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if x.is_int() && x.as_int() != 2147483647 {
                     rt.stack[dst] = Value.int(x.as_int() + 1)
                 } else {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     let v = step_slow(mut rt, x, 0)?
                     rt.stack[dst] = v
                 }
                 rt.fuel -= 1
                 if rt.fuel <= 0 {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     rt.safepoint()
                     rt.poll()?
                     rt.refuel()
@@ -442,7 +452,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if left.is_int() && right.is_int() {
                     if left.as_int() < right.as_int() { pc = b }
                 } else {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     if binary(mut rt, 16, left, right)? == TRUE { pc = b }
                 }
             }
@@ -452,25 +462,25 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let n = x.as_int().to_i64() + (if c == 0 { 1 } else { -1 })
                     if n.to_i32().to_i64() == n { rt.stack[dst] = Value.int(n.to_i32()); continue }
                 }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 let v = step_slow(mut rt, x, c)?
                 rt.stack[dst] = v
             }
             AWAIT_VALUE => {
                 if frame.flags & FRAME_RESUMED == 0 { fail rt.syntax_error("Invalid await") }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 let g = frame.new_target
                 let x = rt.stack[dst]
                 await_input(mut rt, g, x)?
                 save_frame(mut rt, frame, g, G_AWAIT, pc, a, b, c)
                 rt.handlers.truncate(frame.handler.to_u64())
                 rt.top = if frame.window == NIL { base } else { frame.window }
-                rt.frames.truncate(fi)
+                rt.leave_frames(fi)
                 let p = rt.hidden(g, G_PROMISE)
                 if fi == entry { return p }
                 rt.stack[frame.dst] = p
                 fi -= 1
-                frame = rt.frames[fi]
+                frame = rt.frame_slots[fi]
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
@@ -504,7 +514,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if b < pc {
                         rt.fuel -= 1
                         if rt.fuel <= 0 {
-                            rt.frames[fi].pc = pc
+                            rt.frame_slots[fi].pc = pc
                             rt.safepoint()
                             rt.poll()?
                             rt.refuel()
@@ -516,7 +526,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             SCOPED => {
                 let v = Value { bits: rt.heap[env_slot(rt, scope_out(rt, rt.stack[base + 1], b), c)] }
                 if v.is_empty() {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     fail rt.reference_error("Cannot access before initialization")
                 }
                 rt.stack[dst] = v
@@ -524,7 +534,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             SET_SCOPED => {
                 let at = env_slot(rt, scope_out(rt, rt.stack[base + 1], b >> 1), c)
                 if b & 1 == 0 && (Value { bits: rt.heap[at] }).is_empty() {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     fail rt.reference_error("Cannot access before initialization")
                 }
                 rt.heap[at] = rt.stack[dst].bits
@@ -539,14 +549,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         continue
                     }
                 }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 top_slow(mut rt, frame, op, dst, b, c)?
             }
             ENV => { rt.stack[dst] = new_scope(mut rt, rt.stack[dst], b, c) }
             LEAVE => { rt.stack[dst] = Value { bits: rt.heap[rt.stack[dst].ix() + 2] } }
             CLEAR => { for i in 0u32..b { rt.stack[dst + i] = if c == 0 { UNDEFINED } else { EMPTY } } }
             COERCIBLE => {
-                if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
+                if rt.stack[dst].is_nullish() { rt.frame_slots[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
             }
             RARE => {
                 if (ins >> 8) & 255 == NATIVE_ITER {
@@ -564,7 +574,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if (ins >> 8) & 255 == NATIVE_LOOP {
                     let heat = kernel_heat(rt, b)
                     if heat == 0 {
-                        rt.frames[fi].pc = pc
+                        rt.frame_slots[fi].pc = pc
                         if run_loop(mut rt, frame, b)? { pc += c }
                     } else if heat != NIL { set_kernel_heat(mut rt, b, heat - 1) }
                     else if rt.host.jit is .Some(port) && !jsjit.slot_current(port, kernel_owner(rt, b)) {
@@ -596,13 +606,13 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if x.is_int() && x.as_int() != -2147483648 {
                         rt.stack[dst] = Value.int(x.as_int() - 1)
                     } else {
-                        rt.frames[fi].pc = pc
+                        rt.frame_slots[fi].pc = pc
                         let v = step_slow(mut rt, x, 1)?
                         rt.stack[dst] = v
                     }
                     rt.fuel -= 1
                     if rt.fuel <= 0 {
-                        rt.frames[fi].pc = pc
+                        rt.frame_slots[fi].pc = pc
                         rt.safepoint()
                         rt.poll()?
                         rt.refuel()
@@ -612,14 +622,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if left.is_int() && right.is_int() {
                         if left.as_int() > right.as_int() { pc = b }
                     } else {
-                        rt.frames[fi].pc = pc
+                        rt.frame_slots[fi].pc = pc
                         if binary(mut rt, 18, left, right)? == TRUE { pc = b }
                     }
                     continue
                 }
                 if (ins >> 8) & 255 == SWITCH {
                     let x = rt.stack[dst]
-                    if x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0) { pc += (c + 1) * 2; continue }
+                    if !x.is_int() && (x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0)) { pc += (c + 1) * 2; continue }
                     // Everything else is strictly equal only to itself.
                     let i = case_hash(x.bits) & c
                     loop {
@@ -630,20 +640,20 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     }
                     continue
                 }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, (ins >> 8) & 255, dst, b, c)?
             }
             UN => {
                 let x = rt.stack[base + b]
                 let v = if c == 2 && x.is_bool() { Value.bool(x == FALSE) } else { quick_unary(rt, c, x) }
                 if !v.is_empty() { rt.stack[dst] = v; continue }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
             AS_NUM | TO_KEY => {
                 let v = rt.stack[base + b]
                 if if op == AS_NUM { v.is_number() } else { v.is_string() && rt.heap[v.ix()] & HF_ATOM != 0 } { rt.stack[dst] = v; continue }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
             UPDATE => {
@@ -652,7 +662,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let n = v.as_int().to_i64() + (if c == 0 { 1 } else { -1 })
                     if n.to_i32().to_i64() == n { rt.stack[dst] = Value.int(n.to_i32()); continue }
                 }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
             APPEND => {
@@ -678,7 +688,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let cursor = base + c
                 let state = rt.stack[cursor]
                 if state.is_object() {
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     slow_op(mut rt, frame, op, cursor - 1, c, 0)?
                     let v = rt.stack[cursor - 1]
                     if v.is_empty() { pc = b } else { rt.stack[dst] = v }
@@ -710,7 +720,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 while i < s.count {
                     let key = Key { bits: rt.tables[s.table].props[i].key }
                     i += 1
-                    rt.frames[fi].pc = pc
+                    rt.frame_slots[fi].pc = pc
                     if !rt.has(src, key)? { continue }
                     rt.stack[dst] = Value { bits: key.bits }
                     rt.stack[cursor] = Value.raw((i.to_u64() << 32) | state.ix().to_u64())
@@ -751,7 +761,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         }
                     }
                 }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
             INDEX | SETINDEX => {
@@ -805,7 +815,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let v = index_fast(mut rt, obj, key)
                     if !v.is_empty() { rt.stack[dst] = v; continue }
                 } else if set_index_fast(mut rt, obj, key, rt.stack[dst]) { continue }
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
             GET | PUT => {
@@ -825,47 +835,19 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     else { rt.heap[at] = rt.stack[dst].bits }
                     continue
                 }
-                let slot = if o.is_object() && rt.sites[c].holder != 0 &&
-                    rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
-                    if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
-                } else { cached_slot(mut rt, c, o, op == GET) }
-                if slot == NIL {
-                    if op == GET && rt.sites[c].key == js.sym.LENGTH {
-                        let n = typed_length_quick(rt, c, o)
-                        if !n.is_empty() { rt.stack[dst] = n; continue }
-                    }
-                    rt.frames[fi].pc = pc
-                    let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
-                    if op == GET { rt.stack[dst] = v }
-                } else if slot != 0 {
-                    if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
-                } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
-                    rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
-                } else {
-                    rt.frames[fi].pc = pc
-                    let k = rt.sites[c].key
-                    if op == GET {
-                        let v = rt.get(o, k)?
-                        rt.stack[dst] = v
-                    } else {
-                        let v = rt.stack[dst]
-                        let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
-                        assign_property(mut rt, o, k, v, rt.funcs[frame.func].strict)?
-                        if before != 0 && before != rt.shape_of(o.ix()) {
-                            cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
-                        }
-                    }
-                    fill_site(mut rt, c, o, op == GET)
-                }
+                property_miss(mut rt, frame, fi, pc, op, dst, c, o)?
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 if op == INVOKE {
                     c += frame.first_site
                     let o = rt.stack[base + b]
                     let param = rt.sites[c].parameter.to_u32()
-                    b = rt.sites[c].scratch.to_u32()
-                    let function = if o.is_object() && rt.sites[c].slot == DATA_SLOT && rt.sites[c].holder != 0 &&
+                    b = rt.sites[c].scratch.to_u8().to_u32()
+                    let function = if o.is_object() && rt.sites[c].inline_offset != 0 &&
+                        rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() {
+                        Value { bits: rt.heap[o.ix() + rt.sites[c].inline_offset] }
+                    } else if o.is_object() && rt.sites[c].slot == DATA_SLOT && rt.sites[c].holder != 0 &&
                         rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
                         Value { bits: rt.heap[rt.sites[c].holder] }
                     } else { method_lookup(mut rt, c, o)? }
@@ -891,75 +873,88 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let kind = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0 }
                 if kind == CLASS_FUNCTION {
                     let n = rt.heap[f.ix() + 2].to_u32()
-                    if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
-                        fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
-                        let from = (base + b + 2).to_u64()
-                        let v = if rt.funcs[n].leaf != 0 {
-                            leaf_value(rt.funcs[n].leaf, rt.stack[from..from + c.to_u64()])
-                        } else { inline_expr(mut rt, n, f, base + b, c) }
-                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
-                    }
-                    if op == BARE_CALL && c == 1 && rt.funcs[n].reduction != 0 && rt.host.jit.is_some() &&
-                        !rt.gc_stress && !rt.gc_due && !rt.full_due && !rt.out_of_memory && !rt.terminated && rt.fuel > 0 &&
-                        rt.live_bytes+rt.debt <= rt.heap_limit {
-                        let arg = rt.stack[base+b+2]
-                        let folded = factor_reduction(mut rt,frame,f,arg)
-                        if !folded.answer.is_empty() {
-                            pay_backedges(mut rt,folded.cost)?
-                            jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FOLDED, folded.turns.to_u64())
-                            rt.stack[dst] = folded.answer
-                            continue
+                    let plain = rt.funcs[n].plain_entry
+                    if !plain {
+                        if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
+                            fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
+                            let from = (base + b + 2).to_u64()
+                            let v = if rt.funcs[n].leaf != 0 {
+                                leaf_value(rt.funcs[n].leaf, rt.stack[from..from + c.to_u64()])
+                            } else { inline_expr(mut rt, n, f, base + b, c) }
+                            if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
+                        }
+                        if op == BARE_CALL && c == 1 && rt.funcs[n].reduction != 0 && rt.host.jit.is_some() &&
+                            !rt.gc_stress && !rt.gc_due && !rt.full_due && !rt.out_of_memory && !rt.terminated && rt.fuel > 0 &&
+                            rt.live_bytes+rt.debt <= rt.heap_limit {
+                            let arg = rt.stack[base+b+2]
+                            let folded = factor_reduction(mut rt,frame,f,arg)
+                            if !folded.answer.is_empty() {
+                                pay_backedges(mut rt,folded.cost)?
+                                jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FOLDED, folded.turns.to_u64())
+                                rt.stack[dst] = folded.answer
+                                continue
+                            }
+                        }
+                        if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
+                            let v = scalar_call(mut rt, f, n, base + b + 2, c)?
+                            if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                         }
                     }
-                    if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
-                        let v = scalar_call(mut rt, f, n, base + b + 2, c)?
-                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
-                    }
-                    if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
-                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) {
+                    let tail = op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
+                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a)
+                    let args = base + b
+                    let window = NIL
+                    if tail {
                         // Never overwrite argument registers borrowed from our caller.
                         // Reuse the same private window across the entire tail chain.
-                        let start = if frame.window == NIL { base } else { frame.window }
-                        for i in 0..c + 2 { rt.stack[start + i] = rt.stack[base + b + i] }
-                        rt.frames.truncate(fi)
-                        rt.top = start + c + 2
-                        push_frame(mut rt, start, c, UNDEFINED, frame.dst)?
-                        rt.frames[fi].window = start
-                    } else {
-                        let top = rt.top
-                        let args = base + b
-                        // A hot method call with an object receiver needs no
-                        // boxing, constructor, activation or stack growth.
-                        // Publish the full frame before running any bytecode.
-                        let end = top.to_u64() + rt.funcs[n].regs.to_u64()
-                        if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
-                            end <= rt.max_stack && end <= rt.stack.len() &&
-                            rt.units[rt.funcs[n].unit].realm == rt.realm &&
-                            !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
-                            (rt.funcs[n].kind is .Normal | .Method) &&
-                            (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
-                            let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
-                            rt.stack[top] = UNDEFINED
-                            rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
-                            rt.stack[top+2] = rt.stack[args+1]
-                            rt.stack[top+3] = f
-                            rt.stack[top+4] = UNDEFINED
-                            for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
-                            rt.top = end.to_u32()
-                            frame = Frame { pc:rt.funcs[n].start+copied, base:top,
-                                first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
-                                handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
-                            record_hit(mut rt, n)
-                            rt.frames.push(frame)
-                            fi += 1
-                            base = top
-                            pc = frame.pc
-                            continue
-                        }
-                        push_frame(mut rt, args, c, target, dst)?
-                        fi += 1
+                        window = if frame.window == NIL { base } else { frame.window }
+                        for i in 0..c + 2 { rt.stack[window + i] = rt.stack[args + i] }
+                        args = window
+                        dst = frame.dst
+                        rt.top = window + c + 2
                     }
-                    frame = rt.frames[fi]
+                    let top = rt.top
+                    // Nullish receivers in sloppy functions need the global,
+                    // not ToObject. Only substitute in the callee's register;
+                    // the caller still owns the original argument window.
+                    let end = top.to_u64() + rt.funcs[n].regs.to_u64()
+                    let receiver = rt.stack[args+1]
+                    let global = plain && !rt.funcs[n].strict && receiver.is_nullish()
+                    let slot = if tail { fi } else { fi + 1 }
+                    if op != NEW && fi < 15999 && slot < rt.frame_slots.len() &&
+                        end <= rt.max_stack && end <= rt.stack.len() &&
+                        rt.units[rt.funcs[n].unit].realm == rt.realm &&
+                        (plain || (rt.funcs[n].start != NIL && !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
+                            (rt.funcs[n].kind is .Normal | .Method))) &&
+                        (global || rt.funcs[n].strict || receiver.is_object()) {
+                        let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
+                        rt.stack[top] = UNDEFINED
+                        rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
+                        rt.stack[top+2] = if global { rt.intrinsics[rt.realm * INTRINSICS + P_GLOBAL] } else { receiver }
+                        rt.stack[top+3] = f
+                        rt.stack[top+4] = UNDEFINED
+                        for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
+                        rt.top = end.to_u32()
+                        frame = Frame { window, pc:rt.funcs[n].start+copied, base:top,
+                            first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
+                            handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
+                        if rt.host.tools.recording_coverage { record_hit(mut rt, n) }
+                        // A tail call replaces an ordinary frame. No depth
+                        // change, root churn or intermediate empty slot.
+                        rt.frame_slots[slot] = frame
+                        if !tail {
+                            rt.frames.push(FrameRoot { new_target: UNDEFINED })
+                            rt.frame_depth = slot + 1
+                        }
+                        fi = slot
+                        base = top
+                        pc = frame.pc
+                        continue
+                    }
+                    if tail { rt.leave_frames(fi) }
+                    push_frame(mut rt, args, c, target, dst)?
+                    if tail { rt.frame_slots[fi].window = window } else { fi += 1 }
+                    frame = rt.frame_slots[fi]
                     base = frame.base
                     pc = frame.pc
                 } else if kind == CLASS_NATIVE {
@@ -1020,7 +1015,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if op != NEW && (f == rt.proto(F_FUNCTION_APPLY) || f == rt.proto(F_FUNCTION_CALL)) &&
                         forward_call(mut rt, f, base + b, c, dst)? {
                         fi += 1
-                        frame = rt.frames[fi]
+                        frame = rt.frame_slots[fi]
                         base = frame.base
                         pc = frame.pc
                     } else {
@@ -1039,25 +1034,25 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             }
             RET | EXIT | RESUME => {
                 let v = rt.stack[dst]
-                if op == RET && frame.window == NIL && fi > entry && rt.handlers.len() == frame.handler {
+                if op == RET && fi > entry && rt.handlers.len() == frame.handler {
                     if frame.flags == 0 {
-                        rt.top = base
-                        rt.frames.truncate(fi)
+                        rt.top = if frame.window == NIL { base } else { frame.window }
+                        rt.leave_frames(fi)
                         rt.stack[frame.dst] = v
                         fi -= 1
-                        frame = rt.frames[fi]
+                        frame = rt.frame_slots[fi]
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
                         continue
                     }
-                    if frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
+                    if frame.window == NIL && frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
                         let ret_val = if v.is_object() { v } else { rt.stack[base + 2] }
                         rt.top = base
-                        rt.frames.truncate(fi)
+                        rt.leave_frames(fi)
                         rt.stack[frame.dst] = ret_val
                         fi -= 1
-                        frame = rt.frames[fi]
+                        frame = rt.frame_slots[fi]
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
@@ -1077,14 +1072,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let last = rt.handlers.len() - 1
                     let h = rt.handlers[last]
                     rt.handlers.truncate(last)
-                    if !h.cleanup { continue }
-                    rt.stack[h.dst] = v
-                    rt.stack[h.dst + 1] = mode
-                    rt.stack[h.dst + 2] = Value.raw(b.to_u64())
-                    rt.stack[h.dst + 3] = Value.raw(c.to_u64())
-                    rt.stack[h.dst + 4] = rt.stack[base]
+                    if !h.is_cleanup() { continue }
+                    rt.stack[h.destination()] = v
+                    rt.stack[h.destination() + 1] = mode
+                    rt.stack[h.destination() + 2] = Value.raw(b.to_u64())
+                    rt.stack[h.destination() + 3] = Value.raw(c.to_u64())
+                    rt.stack[h.destination() + 4] = rt.stack[base]
                     rt.stack[base + 1] = h.env
-                    pc = h.pc
+                    pc = h.target.to_u32()
                     diverted = true
                     break
                 }
@@ -1122,11 +1117,11 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 }
                 rt.handlers.truncate(frame.handler.to_u64())
                 rt.top = if frame.window == NIL { base } else { frame.window }
-                rt.frames.truncate(fi)
+                rt.leave_frames(fi)
                 if fi == entry { return v }
                 rt.stack[frame.dst] = v
                 fi -= 1
-                frame = rt.frames[fi]
+                frame = rt.frame_slots[fi]
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
@@ -1140,13 +1135,13 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             }
             TRY | FINALLY => {
                 let env = rt.stack[base + 1]
-                rt.handlers.push(Handler { frame: fi.to_u32(), pc: b, env, dst, cleanup: op == FINALLY })
+                rt.handlers.push(make_handler(fi, b, env, dst, op == FINALLY))
             }
             END_TRY => {
                 if rt.handlers.len() > frame.handler { rt.handlers.truncate(rt.handlers.len() - 1) }
             }
             _ => {
-                rt.frames[fi].pc = pc
+                rt.frame_slots[fi].pc = pc
                 slow_op(mut rt, frame, op, dst, b, c)?
             }
         }
@@ -1574,7 +1569,7 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) fail
 priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     let n = rt.length_of(list)?
     if n > rt.max_stack { fail rt.range_error("Too many arguments") }
-    let args: Vec<Value> = []
+    let args: Vec<Value> = Vec.with_capacity<Value>(std.num.min(n, 64))
     for i in 0..n {
         let v = index_fast(mut rt, list, Value.int(i.to_i32()))
         args.push(if v.is_empty() { rt.get(list, Key.index(i.to_u32()))? } else { v })
@@ -1734,4 +1729,43 @@ priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
         pc = next
     }
     false
+}
+
+
+/// Outside the own-slot hit path. Publish pc only when entering JS or
+/// invoking a path that can throw, just as in dispatch.
+@inline(never)
+priv fn property_miss(mut rt: Runtime, frame: Frame, fi: u64, pc: u32, op: u32, dst: u32, c: u32, o: Value) fails { Throw } {
+    let slot = if o.is_object() && rt.sites[c].holder != 0 &&
+        rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
+        if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
+    } else { cached_slot(mut rt, c, o, op == GET) }
+    if slot == NIL {
+        if op == GET && rt.sites[c].key == js.sym.LENGTH {
+            let n = typed_length_quick(rt, c, o)
+            if !n.is_empty() { rt.stack[dst] = n; return }
+        }
+        rt.frame_slots[fi].pc = pc
+        let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
+        if op == GET { rt.stack[dst] = v }
+    } else if slot != 0 {
+        if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
+    } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
+        rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
+    } else {
+        rt.frame_slots[fi].pc = pc
+        let k = rt.sites[c].key
+        if op == GET {
+            let v = rt.get(o, k)?
+            rt.stack[dst] = v
+        } else {
+            let v = rt.stack[dst]
+            let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
+            assign_property(mut rt, o, k, v, rt.funcs[frame.func].strict)?
+            if before != 0 && before != rt.shape_of(o.ix()) {
+                cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
+            }
+        }
+        fill_site(mut rt, c, o, op == GET)
+    }
 }

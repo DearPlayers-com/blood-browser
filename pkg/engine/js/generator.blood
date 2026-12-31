@@ -137,8 +137,8 @@ priv fn save_frame(mut rt: Runtime, frame: Frame, g: Value, state: u32, pc: u32,
     for i in 0u32..count {
         let h = rt.handlers[frame.handler + i]
         let at = regs + i * 3
-        rt.list_set(list, at, Value.raw(h.pc.to_u64()))
-        rt.list_set(list, at + 1, Value.raw((h.dst - frame.base).to_u64() * 2 + (if h.cleanup { 1 } else { 0 })))
+        rt.list_set(list, at, Value.raw(h.target.to_u32().to_u64()))
+        rt.list_set(list, at + 1, Value.raw(h.result - frame.base.to_u64() * 2))
         rt.list_set(list, at + 2, h.env)
     }
     // Clear only the old live tail, not all spare capacity each time.
@@ -159,11 +159,11 @@ priv fn finish_generator(mut rt: Runtime, g: Value) {
 }
 
 priv fn resume_frame(mut rt: Runtime, g: Value, mode: Value, input: Value) -> Value fails { Throw } {
-    let depth = rt.frames.len()
+    let depth = rt.frame_depth
     let handler = rt.handlers.len()
     let base = rt.top
     defer {
-        rt.frames.truncate(depth)
+        rt.leave_frames(depth)
         rt.handlers.truncate(handler)
         rt.top = base
     }
@@ -191,8 +191,8 @@ priv fn resume_frame(mut rt: Runtime, g: Value, mode: Value, input: Value) -> Va
         let at = live + i * 3
         let reg = rt.list_get(list, at + 1).bits
         rt.handlers.push(Handler {
-            frame: depth.to_u32(), pc: rt.list_get(list, at).ix(), env: rt.list_get(list, at + 2)
-            dst: base + (reg >> 1).to_u32(), cleanup: reg & 1 != 0
+            target: depth << 32 | rt.list_get(list, at).ix().to_u64()
+            env: rt.list_get(list, at + 2), result: reg + base.to_u64() * 2
         })
     }
     if rt.hidden(g, G_STATE).ix() != G_START {
@@ -200,7 +200,7 @@ priv fn resume_frame(mut rt: Runtime, g: Value, mode: Value, input: Value) -> Va
         rt.stack[base + rt.hidden(g, G_MODE).ix()] = mode
     }
     record_hit(mut rt, func)
-    rt.frames.push(Frame {
+    rt.enter_frame(Frame {
         pc: rt.hidden(g, G_PC).ix(), base, func, dst: 0, args: base, argc: 0, handler: handler.to_u32()
         flags: FRAME_RESUMED, realm: rt.realm, new_target: g, first_site: rt.funcs[func].first_site
     })

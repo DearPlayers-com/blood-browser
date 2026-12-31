@@ -62,7 +62,16 @@ priv const CLOSE_ITER: u32 = 72
 priv const METHOD: u32 = 73
 
 @derive(Copy)
-pub struct Handler { pub frame: u32, pub pc: u32, pub env: Value, pub dst: u32, pub cleanup: bool }
+pub struct Handler { pub target: u64, pub env: Value, pub result: u64 }
+
+/// Pack the two pairs to stay within the compiler's Runtime type graph
+/// budget. The low result bit is the cleanup flag, also used in G_DATA.
+priv fn make_handler(frame: u64, pc: u32, env: Value, dst: u32, cleanup: bool) -> Handler {
+    Handler { target: frame << 32 | pc.to_u64(), env, result: dst.to_u64() * 2 + (if cleanup { 1 } else { 0 }) }
+}
+
+pub fn Handler.destination(h: Handler) -> u32 { (h.result >> 1).to_u32() }
+pub fn Handler.is_cleanup(h: Handler) -> bool { h.result & 1 != 0 }
 
 /// Four own slots plus one fact about the prototype chain, guarded
 /// by receiver shape and epoch. Nonzero holder is a watched slot address
@@ -72,9 +81,9 @@ pub struct Site {
     pub key: Key
     pub shapes: [u32; 4] = [0; 4]
     pub slots: [u32; 4] = [0; 4]
-    pub next: u8 = 0
+    // Low byte: INVOKE scratch register. High byte: replacement cursor.
     /// INVOKE's scratch window and optional argument are fixed per site.
-    pub scratch: u8 = 0
+    pub scratch: u16 = 0
     pub parameter: u8 = 0
     /// Bits 0..4: watched prototype addresses. Bits 4..8: read-only own offsets.
     pub watched: u8 = 0
@@ -170,7 +179,7 @@ priv fn fill_site(mut rt: Runtime, site: u32, o: Value, read: bool) {
     // Cache non-writable own properties for reads only; writes never use a read-only entry.
     let readonly = prop.flags & WRITABLE == 0
     if readonly && !read { return }
-    let i = rt.sites[site].next
+    let i = (rt.sites[site].scratch >> 8).to_u8()
     let bit = 1u8 << i
     let ro = 16u8 << i
     rt.sites[site].watched &= ~(bit | ro)
@@ -178,7 +187,7 @@ priv fn fill_site(mut rt: Runtime, site: u32, o: Value, read: bool) {
     rt.sites[site].shapes[i] = shape
     rt.sites[site].slots[i] = offset
     if i == 0 { rt.sites[site].inline_offset = if prop.slot < s.inline_slots { offset } else { 0 } }
-    rt.sites[site].next = (i + 1) & 3
+    rt.sites[site].scratch = (rt.sites[site].scratch & 255) | (((i + 1) & 3).to_u16() << 8)
     if rt.shapes[shape].flags & SF_DICT != 0 { rt.shapes[shape].flags |= SF_CACHED }
 }
 
@@ -203,14 +212,14 @@ priv fn remember_method(mut site: Site, epoch: u32) {
         return
     }
     if site.slot != DATA_SLOT || site.holder == 0 || site.inherited == OF_STRING { return }
-    let i = site.next
+    let i = (site.scratch >> 8).to_u8()
     let bit = 1u8 << i
     let ro = 16u8 << i
     site.shapes[i] = site.inherited
     site.slots[i] = site.holder
     site.watched = (site.watched & ~ro) | bit
     if i == 0 { site.inline_offset = 0 }
-    site.next = (i + 1) & 3
+    site.scratch = (site.scratch & 255) | (((i + 1) & 3).to_u16() << 8)
 }
 
 /// Stands for a string where a site remembers the receiver's shape. A site belongs to one realm, so
@@ -501,13 +510,16 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
     rt.funcs[number].start = b.origin
     rt.funcs[number].end = b.here()
     rt.funcs[number].regs = b.high
+    rt.funcs[number].plain_entry = (info.kind is .Normal | .Method) && !info.async_fn && !info.generator &&
+        info.index != 0 && rt.funcs[number].leaf == 0 && rt.funcs[number].expression.op == 0 &&
+        rt.funcs[number].scalar == 0 && rt.funcs[number].reduction == 0
     charge_metadata(mut rt, b.code.len() * 4 + b.sites.len() * 64 + b.values.len() * 8 + b.call_positions.len() * 8)
     if !b.kernels.is_empty() {
         charge_metadata(mut rt, b.kernels.len() * 512)
         append_kernels(mut rt, b.kernels)
     }
     rt.code.append_move(move b.code)
-    rt.call_positions.append_move(move b.call_positions)
+    for pair in b.call_positions { rt.call_positions.push(pair.0.to_u64() << 32 | pair.1.to_u64()) }
     rt.sites.append_move(move b.sites)
     rt.consts.append_move(move b.values)
     if shared != NIL { return }
@@ -1193,7 +1205,7 @@ priv fn call_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         }
         let key = b.site(Value { bits: UNMADE | callee.b.to_u64() })
         if fuse {
-            b.sites[key].scratch = f.to_u8()
+            b.sites[key].scratch = f.to_u8().to_u16()
             if arg != NIL {
                 let _ = b.reg()
                 b.sites[key].parameter = (arg + 1).to_u8()

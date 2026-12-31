@@ -18,9 +18,9 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.keys = source.keys.clone()
     rt.stack = source.stack.clone()
     rt.top = source.top
-    rt.base = source.base
-    rt.pc = source.pc
     rt.frames = source.frames.clone()
+    rt.frame_slots = source.frame_slots.clone()
+    rt.frame_depth = source.frame_depth
     rt.code = source.code.clone()
     // Plans are pure descriptions. Never copy a native slot into a new heap.
     rt.kernels = source.kernels.clone()

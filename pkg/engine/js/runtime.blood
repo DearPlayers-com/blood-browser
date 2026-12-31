@@ -124,6 +124,10 @@ pub struct Def {
 @derive(Copy)
 pub struct Job { pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
 
+/// Interpreter ABI (byte offsets): window 0, args 4, handler 8, pc 12,
+/// base 16, func 20, dst 24, argc 28, flags 32, realm 36,
+/// new_target 40, caller_realm 48, first_site 52. Stride 56.
+@repr(C)
 @derive(Copy)
 pub struct Frame {
     /// First register owned by this frame before tail argument shuffling.
@@ -170,16 +174,17 @@ pub linear struct Runtime {
     pub stack: Vec<Value>
     /// First free place of `stack` while a native runs.
     pub top: u32
-    pub base: u32
-    pub pc: u32
-    pub frames: Vec<Frame>
+    /// Only the active new_target roots, also used by legacy depth guards.
+    pub frames: Vec<FrameRoot>
+    pub frame_slots: Vec<Frame> = []
+    pub frame_depth: u64 = 0
     // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
     // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s
     // type graph keeps `Runtime` within Blood's `[access]` analysis budget.
     priv kernels: Vec<u32> = []
     priv packet: Vec<u64> = []
     pub code: Vec<u32>
-    pub call_positions: Vec<(u32, u32)> = []
+    pub call_positions: Vec<u64> = []
     pub sites: Vec<Site> = []
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>
@@ -883,4 +888,29 @@ pub fn Runtime.exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> b
     let done = f(mut rt, op, o, key, v)
     if !rt.exc.is_empty() { fail Throw { v: rt.exc } }
     done
+}
+
+@derive(Copy)
+pub struct FrameRoot { pub new_target: Value }
+
+/// Allocate windows in blocks rather than clearing nearly a megabyte for
+/// every short-lived realm. Only [0, frame_depth) is live. Keep the root
+/// list in lockstep for the collector, which must never see stale slots.
+@inline
+pub fn Runtime.enter_frame(mut rt: Runtime, frame: Frame) {
+    if rt.frame_depth == rt.frame_slots.len() { grow_frames(mut rt, frame) }
+    rt.frame_slots[rt.frame_depth] = frame
+    rt.frames.push(FrameRoot { new_target: frame.new_target })
+    rt.frame_depth += 1
+}
+
+@cold
+priv fn grow_frames(mut rt: Runtime, frame: Frame) {
+    for _ in 0..64 { rt.frame_slots.push(frame) }
+}
+
+@inline
+pub fn Runtime.leave_frames(mut rt: Runtime, depth: u64) {
+    rt.frame_depth = depth
+    rt.frames.truncate(depth)
 }
