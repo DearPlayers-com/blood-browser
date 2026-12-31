@@ -629,7 +629,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 }
                 if (ins >> 8) & 255 == SWITCH {
                     let x = rt.stack[dst]
-                    if x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0) { pc += (c + 1) * 2; continue }
+                    if !x.is_int() && (x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0)) { pc += (c + 1) * 2; continue }
                     // Everything else is strictly equal only to itself.
                     let i = case_hash(x.bits) & c
                     loop {
@@ -1560,7 +1560,7 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) fail
 priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     let n = rt.length_of(list)?
     if n > rt.max_stack { fail rt.range_error("Too many arguments") }
-    let args: Vec<Value> = []
+    let args: Vec<Value> = Vec.with_capacity<Value>(std.num.min(n, 64))
     for i in 0..n {
         let v = index_fast(mut rt, list, Value.int(i.to_i32()))
         args.push(if v.is_empty() { rt.get(list, Key.index(i.to_u32()))? } else { v })
