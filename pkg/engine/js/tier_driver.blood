@@ -62,7 +62,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         if trace { refuse_trial(mut rt,n,5) }
         return
     }
-    if rt.tier[0][29] >= 8_388_608 {
+    if rt.tier[0][29] >= 67_108_864 {
         if trace { refuse_trial(mut rt,n,6) }
         return
     }

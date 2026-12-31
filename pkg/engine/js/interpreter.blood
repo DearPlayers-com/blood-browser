@@ -299,7 +299,9 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs 
     // Keep counters and cooldowns across throws handled in this
     // activation. A nested call borrows the outer mapping lease.
     let lease = jsjit.RunGenerated.enabled() && (rt.tier.is_empty() || (rt.tier[0][27] == 0 && rt.tier[0][35] == 0))
-    defer { if lease && !rt.tier.is_empty() { release_tier(mut rt) } }
+    // EXPERIMENT, not for merge: compiled code outlives the outermost activation that built it,
+    // so the next task does not compile the same functions again. Released only past a large budget.
+    defer { if lease && !rt.tier.is_empty() && rt.tier[0][29] >= 48_000_000 { release_tier(mut rt) } }
     loop {
         let result = try dispatch(mut rt, depth)
         match result {
