@@ -1,0 +1,73 @@
+namespace jsjit
+
+/// Small SysV leaf assembler. Labels are offsets, not native pointers.
+pub struct X64 {
+    pub bytes: Vec<u8> = []
+    pub labels: Vec<u32> = []
+    priv patches: Vec<u32> = []
+}
+
+pub fn X64.emit(mut m:X64, data:[u8]) {
+    for x in data { m.bytes.push(x) }
+}
+
+pub fn X64.word(mut m:X64, x:u32) {
+    for i in 0u32..4 { m.bytes.push((x >> (i*8)).to_u8()) }
+}
+
+pub fn X64.imm(mut m:X64, reg:u8, x:u64) {
+    m.emit([0x48, 0xb8 + reg])
+    m.word(x.to_u32())
+    m.word((x >> 32).to_u32())
+}
+
+/// mov reg,[rdi+slot*8] or its inverse, low GPRs.
+pub fn X64.slot(mut m:X64, load:bool, reg:u8, slot:u32) {
+    m.emit([0x48, if load { 0x8b } else { 0x89 }, 0x87 + reg*8])
+    m.word(slot*8)
+}
+
+pub fn X64.scalar(mut m:X64, op:u8) {
+    m.emit([0xf2,0x0f,op,0xc1])
+}
+
+pub fn X64.label(mut m:X64) -> u32 {
+    let n = m.labels.len().to_u32()
+    m.labels.push(0xffff_ffff)
+    n
+}
+
+pub fn X64.bind(mut m:X64, id:u32) { m.labels[id] = m.bytes.len().to_u32() }
+
+/// Condition 16 denotes an unconditional jump.
+pub fn X64.jump(mut m:X64, cc:u8, id:u32) {
+    if cc == 16 { m.bytes.push(0xe9) } else { m.emit([0x0f,0x80+cc]) }
+    m.patches.push(m.bytes.len().to_u32())
+    m.word(id)
+}
+
+@overflow(wrap)
+pub fn X64.resolve(mut m:X64) -> bool {
+    if m.bytes.len() >= 0x8000_0000 { return false }
+    for p in m.patches {
+        let id = 0u32
+        for i in 0u32..4 { id |= m.bytes[p+i].to_u32() << (8*i) }
+        if id >= m.labels.len() || m.labels[id] == 0xffff_ffff { return false }
+        let rel = m.labels[id] - p - 4
+        for i in 0u32..4 { m.bytes[p+i] = (rel >> (i*8)).to_u8() }
+    }
+    true
+}
+
+test "clang -c / objdump -d: movq 256(%rdi),%rsi; addsd %xmm1,%xmm0; jne start" {
+    let m = X64 {}
+    let start = m.label()
+    m.bind(start)
+    m.slot(true,6,32)
+    m.scalar(0x58)
+    m.jump(5,start)
+    assert m.resolve()
+    let expected:[u8;17] = [0x48,0x8b,0xb7,0,1,0,0,0xf2,0x0f,0x58,0xc1,0x0f,0x85,0xef,0xff,0xff,0xff]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
