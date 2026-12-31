@@ -25,14 +25,14 @@ three exits of each eligible entry and every 4096th thereafter, never
 inside a no-GC boundary. Output after the checksum: interpreter and tier
 ns/call; total compile ns (emission/fixups only), static instructions and
 code bytes; attempts; exits for RET, unsupported/call, numeric/control,
-memory and fuel; cold interpreter steps; native pushes including tail
+memory and fuel; reserved cold field (zero, no per-fetch charge); native pushes including tail
 reuse; native pops. Counts cover timed calls, compilation includes warmup.
 Shared stubs and mapping costs are not in per-function code metrics.
 
 ## Execution
 
 RunGenerated is in the jsjit namespace on the engine side of the package
-boundary because its signatures need js.Value and js.Frame. Only the two
+boundary because its signatures need js.Value and js.Frame. The browser, jsprobe and jsbench
 privileged roots declare typed indirect entry and provide Generated.
 The page root checks platform and mapping policy. Off never publishes or
 executes. As in the permission merge, stored native callbacks may install
@@ -40,19 +40,22 @@ Off locally. Synchronous entries which retain the permission share the
 cache, with a new return floor. Leaf, scalar, array and other existing
 helpers that bypass dispatch are not generated dispatches.
 
-dispatch selects the ordinary loop or the tier driver. Both use the same
-dispatch_mode arms. In step mode the second fetch instead saves the live
+dispatch selects the ordinary loop or a cold specialization that checks
+only at entry, calls, returns and backedges. The driver starts when a
+published target exists. All variants share the same dispatch_mode arms.
+A step reads the predecoded descriptor instead of fetching code again. In step mode the second fetch instead saves the live
 PC and yields EMPTY, including after a push, return or taken jump. Actual
 throws pass through the original unwind_frames handler search. Coverage
 recording uses ordinary dispatch. Interpreter-only and cold cases include
-resumable functions, worlds, cross-realm activations and switch tables.
+resumable functions, cross-realm activations and switch tables. Merely
+having other realms or a CDP session is not a veto.
 
 Three observed calls/backedges trigger compilation, including OSR at a
-loop latch. The counter saturates. Heat, PC targets and function metadata
+loop latch. A high side-exit rate retires a trial; see JS-STAGE3.md. Heat, PC targets and function metadata
 live in the Runtime, not JS objects. The outer dispatch owns mappings
 through nested calls and releases on return or throw; the benchmark pins
-across a batch. Consequently the browser pays cold costs again next outer
-entry. Runtime.trade swaps the tier with its owner; checkpoints start
+across a batch. The backing tables and cooldowns, but never executable
+addresses, can be reused on the next outer entry. Runtime.trade swaps the tier with its owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are
 verified against the function window, heap word accesses use unsigned
@@ -74,13 +77,17 @@ No slice borrow survives a poll, callback, exception or collection.
 
 Runtime.tier is packed to fit the Blood access-analysis budget. Rows:
 control, descriptors, absolute indexed code targets, heat, mapping/size
-pairs. Control word 0 counts attempts; 1 and 2 hold a deferred handler
-(PC+1 and saved environment), published before any slow operation;
+pairs, predecoded exits and installed function IDs. Control word 0
+sums attempts on release; 1/2 and 42/43 are two deferred handlers
+(owner depth and PC+1, saved environment), published before slow paths;
 3..7 are relative frame depth, top, stack limit, handler depth and global;
 8 call mode, 9/10 native calls/returns, 11/12 entry base/target, 13 exit
 PC, 14 epoch, 15 realm, 16/17 call/return stubs, 18/19 bump and end.
-20..24 exit totals, 25 cold steps, 26 stress, 27 pin, 28 realm, 29..31
-bytes/time/instructions, 32..34 launcher and shared templates.
+20..24 exit totals, 25 reserved, 26 stress, 27 pin, 28 realm, 29..31
+bytes/time/instructions, 32..34 launcher and shared templates. 35 is
+the lease flag, 36/37 are profiling stamps, 38..41 functions compiled,
+entries, retirements and retired attempts. From 44 on, four words per
+function hold attempts, entries, misses and mapping index.
 Descriptors use eight words: start/regs, first_site/prefix, realm/mode,
 constructor shape, spill offset, prototype, new object header, reserved.
 
