@@ -1,6 +1,7 @@
 namespace web
 
 test "HTML: select walks wrappers and a single optgroup in both directions" {
+    provide { jsjit.RunGenerated.Off } {
     verify_page("<form><select></select></form>", """
         let form = doc.body.firstChild, s = form.firstChild, options = s.options;
         let wrap = s.appendChild(doc.createElement('div'));
@@ -15,9 +16,11 @@ test "HTML: select walks wrappers and a single optgroup in both directions" {
         wrap.appendChild(nested);
         J(blocked, options.length, c.form === form, c.index, b.index)
         """, "2,true,1,,A,true,3,true,1,2")?
+    }
 }
 
 test "HTML: only ungrouped first options can be placeholders through wrappers" {
+    provide { jsjit.RunGenerated.Off } {
     verify_page("<select required></select>", """
         let s = doc.body.firstChild, w = s.appendChild(doc.createElement('div'));
         let o = w.appendChild(new Option('choose', ''));
@@ -25,4 +28,5 @@ test "HTML: only ungrouped first options can be placeholders through wrappers" {
         w.appendChild(doc.createElement('optgroup')).appendChild(o);
         J(missing, s.validity.valueMissing)
         """, "true,false")?
+    }
 }

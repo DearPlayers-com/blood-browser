@@ -128,6 +128,7 @@ test "CDP request rules are explicit, bounded and survive page dispatch" {
 }
 
 test "Emulation.setEmulatedMedia resets omitted media features" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -158,6 +159,7 @@ test "Emulation.setEmulatedMedia resets omitted media features" {
     let _ = emulation_command(mut c, mut p, 0, "Emulation.setEmulatedMedia", std.json.Value.parse("{}")?)?
     assert !p.host.o.print && !p.host.o.dark && p.host.o.gamut == 0
     assert !p.host.o.reduced_motion && !p.host.o.more_contrast && !p.host.o.less_transparency && !p.host.o.less_data && !p.host.o.forced_colors
+    }
 }
 
 priv fn runtime_test_cdp() -> Cdp {
@@ -172,6 +174,7 @@ priv fn runtime_test_cdp() -> Cdp {
 }
 
 test "Runtime.callFunctionOn uses fresh function instances and releaseObjectGroup scopes by session and inherited children" {
+    provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
@@ -203,9 +206,11 @@ test "Runtime.callFunctionOn uses fresh function instances and releaseObjectGrou
     assert (try runtime_command(mut c, mut p, 1, 10, "Runtime.getProperties", std.json.Value.parse("{\"objectId\":${q(prop_child)},\"ownProperties\":true}")?)).is_err()
     assert (try runtime_command(mut c, mut p, 1, 11, "Runtime.getProperties", std.json.Value.parse("{\"objectId\":${q(call_child)},\"ownProperties\":true}")?)).is_err()
     assert (try runtime_command(mut c, mut p, 2, 12, "Runtime.getProperties", std.json.Value.parse("{\"objectId\":${q(root_b)},\"ownProperties\":true}")?)).is_ok()
+    }
 }
 
 test "CDP detach releases worker and remote iframe handles outside the current target" {
+    provide { jsjit.RunGenerated.Off } {
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
     p.host.tools.on = true
@@ -233,9 +238,11 @@ test "CDP detach releases worker and remote iframe handles outside the current t
         assert c.objects.len() == 1 && c.objects.get_view(c.next_object) is .Some(r) && r.session == 2
         assert p.runtimes[0].rooted(root).is_undefined()
     }
+    }
 }
 
 test "CDP detach drops only its own wait before a shared promise resolves" {
+    provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
     c.sess.push(PageSess { ix: 1, sid: "one" })
     c.sess.push(PageSess { ix: 2, sid: "two" })
@@ -257,4 +264,5 @@ test "CDP detach drops only its own wait before a shared promise resolves" {
     check_waits(mut c, mut p)
     assert c.waits.is_empty() && c.objects.len() == 1
     assert c.objects.get_view(c.next_object) is .Some(r) && r.session == 2
+    }
 }

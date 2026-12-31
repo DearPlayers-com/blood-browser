@@ -1517,6 +1517,8 @@ def main():
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
     g = Gen(root)
     files = g.run()
+    import effects
+    effects.annotate(files)
     out = {os.path.join(g.web, n): t for n, t in files.items()}
     out[os.path.join(root, 'tools/idl/MISSING.md')] = g.missing_file()
     pat = re.compile(r'^(%s)_[a-z]' % '|'.join(sorted(g.m.ifaces, key=len, reverse=True) + sorted(g.m.mixins, key=len, reverse=True)))

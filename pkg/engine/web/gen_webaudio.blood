@@ -2,6 +2,7 @@
 namespace web.gen
 
 pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+    provide { jsjit.RunGenerated.Off } {
     let a = js.Args { base, argc }
     try {
         match id {
@@ -75,11 +76,12 @@ pub fn call_webaudio(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool 
         }
         true
     } catch { js.Throw { v } => web.far_call(mut rt, a, v) }
+    }
 }
 
 /// AudioBuffer.getChannelData
 @inline(never)
-priv fn webaudio_8(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_8(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER, web.CLS_AUDIO_BUFFER)?
     web.bind.need(mut rt, a, 1, "AudioBuffer.getChannelData")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -89,7 +91,7 @@ priv fn webaudio_8(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AudioBuffer.copyToChannel
 @inline(never)
-priv fn webaudio_9(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_9(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER, web.CLS_AUDIO_BUFFER)?
     web.bind.need(mut rt, a, 2, "AudioBuffer.copyToChannel")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -104,7 +106,7 @@ priv fn webaudio_9(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// set AudioBufferSourceNode.buffer
 @inline(never)
-priv fn webaudio_11(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_11(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     rt.ret = js.UNDEFINED
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER_SOURCE_NODE, web.CLS_AUDIO_BUFFER_SOURCE_NODE)?
     let v = web.bind.arg(rt, a, 0)
@@ -115,7 +117,7 @@ priv fn webaudio_11(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AudioBufferSourceNode.connect
 @inline(never)
-priv fn webaudio_12(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_12(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER_SOURCE_NODE, web.CLS_AUDIO_BUFFER_SOURCE_NODE)?
     web.bind.need(mut rt, a, 1, "AudioBufferSourceNode.connect")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -126,7 +128,7 @@ priv fn webaudio_12(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// AudioBufferSourceNode.start
 @inline(never)
-priv fn webaudio_13(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_13(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_AUDIO_BUFFER_SOURCE_NODE, web.CLS_AUDIO_BUFFER_SOURCE_NODE)?
     let v0 = web.bind.arg(rt, a, 0)
     let x0: f64 = if v0 == js.UNDEFINED { 0.0 } else { web.bind.to_f64(mut rt, v0)? }
@@ -140,7 +142,7 @@ priv fn webaudio_13(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// new OfflineAudioContext
 @inline(never)
-priv fn webaudio_14(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_14(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     web.bind.need_new(mut rt, a, "OfflineAudioContext")?
     web.bind.need(mut rt, a, 3, "OfflineAudioContext")?
     let target = rt.new_target
@@ -156,7 +158,7 @@ priv fn webaudio_14(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// OfflineAudioContext.createBuffer
 @inline(never)
-priv fn webaudio_21(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_21(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
     web.bind.need(mut rt, a, 3, "OfflineAudioContext.createBuffer")?
     let v0 = web.bind.arg(rt, a, 0)
@@ -171,7 +173,7 @@ priv fn webaudio_21(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 
 /// OfflineAudioContext.startRendering
 @inline(never)
-priv fn webaudio_23_do(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
+priv fn webaudio_23_do(mut rt: js.Runtime, a: js.Args) needs { jsjit.RunGenerated } fails { js.Throw } {
     let this = web.bind.this_slot(mut rt, a, web.CLS_OFFLINE_AUDIO_CONTEXT, web.CLS_OFFLINE_AUDIO_CONTEXT)?
     rt.ret = web.OfflineAudioContext_start_rendering(mut rt, this)?
 }
