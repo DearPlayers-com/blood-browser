@@ -428,203 +428,16 @@ pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
     Baseline { asm64:move m, instructions:count, start:f.start }
 }
 
-priv fn charge_base(mut rt:Runtime) fails { Throw } {
-    rt.fuel -= 1
-    if rt.fuel <= 0 {
-        rt.safepoint()
-        rt.poll()?
-        rt.refuel()
-    }
-}
-
-/// EMPTY requests re-entry. Operations with non-local control transfer
-/// that we can't single-step hand the activation back to run_frames.
-priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
-    let frame = rt.frames[0]
-    let base = frame.base
-    let d = decode_base(rt,pc)
-    let op = d.op
-    let dst = base + d.a
-    let b = d.b
-    let c = d.c
-    rt.frames[0].pc = d.next
-    if op == RET && rt.handlers.is_empty() {
-        return rt.stack[dst]
-    } else if op == LOOP_LT || op == LOOP_GT || op == STEP_LOCAL {
-        let dec = op == LOOP_GT || (op == STEP_LOCAL && c != 0)
-        let v = rt.stack[dst]
-        let n = step_slow(mut rt,v,if dec { 1 } else { 0 })?
-        rt.stack[dst] = n
-        if op != STEP_LOCAL {
-            charge_base(mut rt)?
-            let rhs = operand(rt,base,c)
-            if binary(mut rt,if dec { 18 } else { 16 },n,rhs)? == TRUE { rt.frames[0].pc = b }
-        }
-    } else if op == JMP || op == JF || op == JT || op == JEMPTY {
-        let v = rt.stack[dst]
-        if op == JMP || (op == JEMPTY && v.is_empty()) || ((op == JF || op == JT) && rt.truthy(v) == (op == JT)) {
-            if b < d.next { charge_base(mut rt)? }
-            rt.frames[0].pc = b
-        }
-    } else if op >= BIN && op < UN {
-        let x = rt.stack[base+b]
-        let y = operand(rt,base,c)
-        let v = binary(mut rt,op-BIN,x,y)?
-        rt.stack[dst] = v
-    } else if op == JFCMP && c == NIL {
-        let v = rt.stack[dst]
-        let equal = if d.extra >= 14 { v.is_null() } else { v.is_nullish() || rt.class_of(v) == CLASS_HOST_ALL }
-        if equal == (d.extra&1 != 0) { rt.frames[0].pc = b }
-    } else if op == JFCMP {
-        let x = rt.stack[dst]
-        let y = operand(rt,base,c)
-        if binary(mut rt,d.extra,x,y)? == FALSE { rt.frames[0].pc = b }
-    } else if op == GET || op == PUT {
-        let o = rt.stack[base+b]
-        let key = rt.sites[frame.first_site+c].key
-        if op == GET {
-            let v = rt.get(o,key)?
-            rt.stack[dst] = v
-        } else {
-            let v = rt.stack[dst]
-            let strict = rt.funcs[frame.func].strict
-            assign_property(mut rt,o,key,v,strict)?
-        }
-    } else if op == SET_SCOPED || op == SCOPED {
-        let levels = if op == SCOPED { b } else { b>>1 }
-        let at = env_slot(rt,scope_out(rt,rt.stack[base+1],levels),c)
-        if (op == SCOPED || b&1 == 0) && rt.val(at).is_empty() {
-            fail rt.reference_error("Cannot access before initialization")
-        }
-        if op == SCOPED { rt.stack[dst] = rt.val(at) } else { rt.heap[at] = rt.stack[dst].bits }
-    } else if op == ENV {
-        let parent = rt.stack[dst]
-        rt.stack[dst] = new_scope(mut rt,parent,b,c)
-    } else if op == LEAVE {
-        rt.stack[dst] = rt.val(rt.stack[dst].ix()+2)
-    } else if op == NEW {
-        charge_base(mut rt)?
-        let f = rt.stack[base+b]
-        let kind = rt.class_of(f)
-        if kind == CLASS_FUNCTION {
-            let depth = rt.handlers.len()
-            push_frame(mut rt,base+b,c,f,dst)?
-            let result = run_frames(mut rt,1,depth)?
-            rt.realm = frame.realm
-            rt.top = base + rt.funcs[frame.func].regs
-            rt.stack[dst] = result
-        } else if kind == CLASS_NATIVE {
-            let result = native_window(mut rt,f,base+b+2,c,f)?
-            rt.stack[dst] = result
-        } else {
-            let from = (base+b+2).to_u64()
-            let args = rt.stack.slice(from,from+c.to_u64())
-            let result = rt.construct(f,args)?
-            rt.stack[dst] = result
-        }
-    } else if op == CLEAR {
-        for i in 0u32..b { rt.stack[dst+i] = if c == 0 { UNDEFINED } else { EMPTY } }
-    } else if op == ARRAY {
-        let v = rt.new_array_sized(b)
-        let list = rt.elems(v.ix())
-        for i in 0u32..b { rt.heap[list+1+i] = rt.stack[base+c+i].bits }
-        rt.stack[dst] = v
-    } else if op == APPEND {
-        let v = rt.stack[base+b]
-        rt.array_push(rt.stack[dst],v)
-    } else if op == RECORD {
-        let o = rt.new_cell(b)
-        for i in 0u32..rt.shapes[b].count { rt.heap[o+2+i] = rt.stack[base+c+i].bits }
-        rt.stack[dst] = Value.object(o)
-    } else if op == TOP || op == SET_TOP {
-        top_slow(mut rt,frame,op,dst,b,c)?
-    } else if op == TRY || op == FINALLY {
-        let env = rt.stack[base+1]
-        rt.handlers.push(Handler { frame:0, pc:b, env, dst, cleanup:op == FINALLY })
-    } else if op == END_TRY {
-        if !rt.handlers.is_empty() { rt.handlers.truncate(rt.handlers.len()-1) }
-    } else if op == NEXT && c == 0 {
-        // Same guarded iterator step as dispatch; no result-object allocation.
-        let state = rt.stack[base+b]
-        let it = rt.hidden(state,1)
-        if rt.hidden(state,2) == rt.intrinsics[rt.realm*INTRINSICS+F_ARRAY_ITERATOR_NEXT] &&
-            rt.is_state(it,STATE_ARRAY_ITERATOR) && rt.heap[it.ix()+5] == 3 {
-            let obj = rt.hidden(it,1)
-            let index = rt.hidden(it,2)
-            if rt.class_of(obj) == CLASS_ARRAY && index.is_int() {
-                let list = rt.elems(obj.ix())
-                if index.ix() < rt.heap[list].to_u32() {
-                    let v = rt.val(list+1+index.ix())
-                    if !v.is_empty() {
-                        rt.set_hidden(it,2,Value.uint(index.ix().to_u64()+1))
-                        rt.stack[dst] = v
-                        return EMPTY
-                    }
-                }
-            }
-        }
-        slow_op(mut rt,frame,op,dst,b,c)?
-    } else if op == INDEX || op == SETINDEX || op == ITER || op == NEXT || op == CLOSE_ITER ||
-        op == NAME_VALUE || op == SPREAD || op == COPY || op == UNPACK || op == CALL_LIST ||
-        op == TO_KEY || op == TO_TEXT || op == REENV || op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
-        slow_op(mut rt,frame,op,dst,b,c)?
-    } else if op == CALL || op == BARE_CALL || op == INVOKE {
-        let window = base+b
-        let argc = c
-        if op == INVOKE {
-            let site = frame.first_site+c
-            let receiver = rt.stack[window]
-            let param = rt.sites[site].parameter.to_u32()
-            window = base+rt.sites[site].scratch.to_u32()
-            let function = method_lookup(mut rt,site,receiver)?
-            rt.stack[window] = function
-            rt.stack[window+1] = receiver
-            argc = if param == 0 { 0 } else { 1 }
-            if param != 0 { rt.stack[window+2] = rt.stack[base+param-1] }
-        } else if op == BARE_CALL { rt.stack[window+1] = UNDEFINED }
-        charge_base(mut rt)?
-        let f = rt.stack[window]
-        let kind = rt.class_of(f)
-        if kind == CLASS_FUNCTION {
-            let depth = rt.handlers.len()
-            push_frame(mut rt,window,argc,UNDEFINED,dst)?
-            let result = run_frames(mut rt,1,depth)?
-            rt.realm = frame.realm
-            rt.top = base + rt.funcs[frame.func].regs
-            rt.stack[dst] = result
-        } else if kind == CLASS_NATIVE {
-            let result = native_window(mut rt,f,window+2,argc)?
-            rt.stack[dst] = result
-        } else {
-            let receiver = rt.stack[window+1]
-            let from = window.to_u64()+2
-            let args = rt.stack.slice(from,from+argc.to_u64())
-            if kind != CLASS_HOST_ALL && !rt.is_callable(f) { fail rt.type_error("${callee_text(mut rt,false)} is not a function") }
-            let result = rt.call_open(f,receiver,args)?
-            rt.stack[dst] = result
-        }
-    } else if op == ARG {
-        rt.stack[dst] = if b < frame.argc { rt.stack[frame.args+b] } else { UNDEFINED }
-    } else if op == CLOSURE {
-        let env = rt.stack[base+1]
-        rt.stack[dst] = closure(mut rt,b,env)
-    } else if op == JNULL || op == JDEF {
-        let v = rt.stack[dst]
-        if if op == JNULL { v.is_nullish() } else { !v.is_undefined() } {
-            if b < d.next { charge_base(mut rt)? }
-            rt.frames[0].pc = b
-        }
-    } else {
-        rt.frames[0].pc = pc
-        return run_frames(mut rt,0,0)?
-    }
-    EMPTY
-}
-
+/// Enter the very same opcode arm as ordinary interpretation. At a
+/// successful boundary the live frame (possibly a different one) owns PC.
 pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value fails { Throw } {
     if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-    let pc = (packet >> 32).to_u32()
-    try { step_base(mut rt,pc)? } catch {
+    rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
+    baseline_step(mut rt)?
+}
+
+pub fn baseline_step(mut rt:Runtime) -> Value fails { Throw } {
+    try { dispatch_mode<u8>(mut rt,0)? } catch {
         Throw { v } => {
             if rt.terminated || rt.handlers.is_empty() { fail Throw { v } }
             let last = rt.handlers.len()-1
@@ -638,7 +451,7 @@ pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value fails { Throw } {
             rt.stack[frame.base+1] = h.env
             rt.stack[h.dst] = v
             if h.cleanup { rt.stack[h.dst+1] = FALSE }
-            run_frames(mut rt,0,0)?
+            EMPTY
         }
     }
 }
@@ -716,6 +529,6 @@ priv fn next_array(mut m:jsjit.X64, dst:u32, state:u32, expected:u64, miss:u32) 
 /// before any interpreter operation, including GC and exception handling.
 pub fn baseline_publish_handler(mut rt:Runtime, pending:u64, env:u64) {
     let d = decode_base(rt,(pending-1).to_u32())
-    rt.handlers.push(Handler { frame:0, pc:d.b, env:Value {bits:env}, dst:rt.frames[0].base+d.a, cleanup:d.op == FINALLY })
+    rt.handlers.push(Handler { frame:(rt.frames.len()-1).to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[rt.frames.len()-1].base+d.a, cleanup:d.op == FINALLY })
 }
 

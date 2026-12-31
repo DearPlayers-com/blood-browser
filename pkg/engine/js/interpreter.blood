@@ -325,11 +325,27 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
 @inline(never)
 @overflow(wrap)
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
+    dispatch_mode<u32>(mut rt,entry)?
+}
+
+/// Monomorphize rather than testing a tracing flag on every ordinary
+/// interpreter instruction. Only the bench instantiates the step mode.
+@inline(never)
+@overflow(wrap)
+priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
     let pc = frame.pc
+    let first = true
     loop {
+        if std.mem.same_type<T,u8>() {
+            if !first {
+                rt.frames[fi].pc = pc
+                return EMPTY
+            }
+            first = false
+        }
         let ins = rt.code[pc]
         pc += 1
         let op = ins & 127
