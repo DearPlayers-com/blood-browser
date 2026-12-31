@@ -18,6 +18,8 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.keys = source.keys.clone()
     rt.stack = source.stack.clone()
     rt.top = source.top
+    // The executable tier is entry-local, never part of a snapshot.
+    rt.tier = []
     rt.frames = source.frames.clone()
     rt.code = source.code.clone()
     // Plans are pure descriptions. Never copy a native slot into a new heap.

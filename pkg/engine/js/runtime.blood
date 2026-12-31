@@ -170,7 +170,7 @@ pub linear struct Runtime {
     pub stack: Vec<Value>
     /// First free place of `stack` while a native runs.
     pub top: u32
-    pub tier: Tier = Tier {}
+    pub tier: Vec<Vec<u64>> = []
     pub frames: Vec<Frame>
     // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
     // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s
