@@ -4,6 +4,7 @@ namespace jsjit
 /// typed frame and value slices. Only FFI-enabled roots supply execution.
 pub shareable service RunGenerated {
     fn enabled() -> bool
+    fn optimizing() -> bool
     fn publish(bytes:[u8]) -> u64
     fn release(ptr:u64,size:u64)
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
@@ -11,6 +12,7 @@ pub shareable service RunGenerated {
 
 pub layer RunGenerated.Off:RunGenerated {
     fn enabled() -> bool { false }
+    fn optimizing() -> bool { false }
     fn publish(bytes:[u8]) -> u64 { 0 }
     fn release(ptr:u64,size:u64) {}
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 { 0 }

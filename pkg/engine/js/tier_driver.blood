@@ -103,6 +103,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
     if owner {
         if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode(mut rt,entry,false)? }
         rt.tier[0][28] = rt.realm.to_u64()
+        if jsjit.RunGenerated.optimizing() { opt_init(mut rt) }
     }
     defer { if owner && rt.tier[0][27] == 0 { release_tier(mut rt) } }
     let realm = rt.tier[0][28].to_u32()
@@ -124,6 +125,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             }
         }
         let ptr = if eligible && pc < rt.tier[2].len() { rt.tier[2][pc] } else { 0u64 }
+        if eligible && rt.tier[0][35] != 0 { ptr = opt_pick(mut rt,frame,ptr,hot_edge,entry) }
         let v = js.EMPTY
         if ptr == 0 {
             rt.tier[0][25] += 1
@@ -163,6 +165,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let reason = (packet>>24)&255
             rt.tier[0][20+reason] += 1
             rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
+            if rt.tier[0][35] != 0 { opt_decode_exit(mut rt)? }
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }

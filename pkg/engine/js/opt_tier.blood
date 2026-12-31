@@ -1,0 +1,137 @@
+namespace js
+
+/// Additional rows are owned by the baseline mapping cache. Never retain
+/// a native pointer after release_tier. Row 5: original targets. Row 6:
+/// per-word heat (low byte) and deopt count. Row 7: sparse observations.
+pub fn opt_init(mut rt:Runtime) {
+    init_tier(mut rt)
+    while rt.tier.len() < 8 { rt.tier.push([]) }
+    while rt.tier[0].len() < 128 { rt.tier[0].push(0) }
+    rt.tier[0][35] = 1
+}
+
+priv fn opt_feedback(rt:Runtime) -> OptFeedback {
+    let f = OptFeedback {}
+    let i = 0u64
+    while i < rt.tier[7].len() {
+        let w = rt.tier[7][i]
+        let rec = OptObservation { func:(w>>32).to_u32(), pc:w.to_u32(), mode:rt.tier[7][i+1].to_u8(),
+            target:rt.tier[7][i+2],number:rt.tier[7][i+3].to_u32(),left:rt.tier[7][i+4],right:rt.tier[7][i+5] }
+        f.sites.push(rec)
+        i += 6
+    }
+    move f
+}
+
+pub fn opt_remember(mut rt:Runtime,s:OptObservation) {
+    let key = s.func.to_u64()<<32 | s.pc.to_u64()
+    let i = 0u64
+    while i < rt.tier[7].len() && rt.tier[7][i] != key { i += 6 }
+    if i == rt.tier[7].len() {
+        if i >= 1536 { return }
+        for _ in 0..6 { rt.tier[7].push(0) }
+    }
+    rt.tier[7][i] = key
+    rt.tier[7][i+1] = s.mode.to_u64()
+    rt.tier[7][i+2] = s.target
+    rt.tier[7][i+3] = s.number.to_u64()
+    rt.tier[7][i+4] = s.left
+    rt.tier[7][i+5] = s.right
+}
+
+priv fn opt_pick(mut rt:Runtime,frame:Frame,ptr:u64,hot:bool,entry:u64) -> u64 needs { jsjit.RunGenerated } {
+    let pc = frame.pc
+    let force = rt.tier[0][57] != 0
+    rt.tier[0][48] = entry
+    rt.tier[0][49] = rt.max_stack.to_u64()
+    if force {
+        while rt.tier[0].len() < rt.code.len()+128 { rt.tier[0].push(0) }
+        if ptr == 0 && (frame.func >= rt.tier[3].len() || rt.tier[3][frame.func] < 3) {
+            while rt.tier[3].len() <= frame.func { rt.tier[3].push(0) }
+            rt.tier[3][frame.func] = 3
+            tier_up(mut rt,frame.func)
+            if pc < rt.tier[2].len() { return opt_pick(mut rt,frame,rt.tier[2][pc],hot,entry) }
+        }
+    }
+    if ptr == 0 || (!hot && !force) || rt.tier[0][29] >= 8388608 { return ptr }
+    let f = rt.funcs[frame.func]
+    if f.regs > 96 || f.end-f.start > 2048 { return ptr }
+    while rt.tier[5].len() <= pc { rt.tier[5].push(0); rt.tier[6].push(0) }
+    if rt.tier[5][pc] != 0 || rt.tier[6][pc] >= 768 || rt.tier[6][pc]&255 == 255 { return ptr }
+    rt.tier[6][pc] += 1
+    if !force && rt.tier[6][pc]&255 < 4 { return ptr }
+    rt.tier[6][pc] |= 255
+    let started = std.perf.now_ns()
+    defer { rt.tier[0][50] += std.perf.now_ns()-started }
+    rt.tier[0][51] += 1
+    let feedback = opt_feedback(rt)
+    let g = opt_build(rt,frame.func,feedback,pc)
+    if g.blocks.is_empty() { return ptr }
+    if rt.tier[0][58] != 0 {
+        for i in 0..g.poly.len() { for k in 1..4 { g.poly[i].shapes[k] = 0 } }
+    }
+    opt_optimize(mut g)
+    let plan = if force { opt_compile(g,[],true) } else { opt_compile(g,rt.tier[2]) }
+    if plan.ops == 0 || (!force && (plan.loops == 0 || plan.guards == 0)) { return ptr }
+    let addr = jsjit.RunGenerated.publish(plan.asm64.bytes)
+    if addr == 0 { return ptr }
+    rt.tier[4].push(addr)
+    rt.tier[4].push(plan.asm64.bytes.len())
+    rt.tier[0][29] += plan.asm64.bytes.len()
+    rt.tier[0][52] += 1
+    rt.tier[0][53] += plan.ops.to_u64()
+    rt.tier[0][54] += plan.asm64.bytes.len()
+    rt.tier[0][55] += plan.spills.to_u64()
+    rt.tier[5][pc] = ptr
+    rt.tier[2][pc] = addr
+    addr
+}
+
+/// Called *after* releasing the assembler borrow and publishing any
+/// pending handler, but *before* collection or interpreter re-entry.
+priv fn opt_decode_exit(mut rt:Runtime) needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.tier[0][41] != 0 {
+        let start = rt.tier[0][36].to_u32()
+        let number = rt.tier[0][37].to_u32()
+        let site = rt.tier[0][38].to_u32()
+        let kind = rt.tier[0][41]
+        rt.tier[0][41] = 0
+        rt.tier[0][56] += 1
+        if rt.tier[0][57] != 0 && rt.tier[0][128+rt.tier[0][59]] > 1 { rt.tier[0][61] += 1 }
+        let x = Value { bits:rt.tier[0][39] }
+        let y = Value { bits:rt.tier[0][40] }
+        let feedback = opt_feedback(rt)
+        opt_failed(mut feedback,number,site,if kind == 2 { .Checked } else if kind == 1 { .Int } else { .Shape },x,y)
+        opt_remember(mut rt,opt_observe(feedback,number,site))
+        // Retire the entry but keep its mapping until the owner returns:
+        // other compiled continuations may still reference it.
+        if rt.tier[5][start] != 0 {
+            rt.tier[2][start] = rt.tier[5][start]
+            rt.tier[5][start] = 0
+            rt.tier[6][start] = (rt.tier[6][start]&~255u64)+256
+        }
+    }
+    if rt.tier[0][42] != 0 {
+        let width = rt.tier[0][42].to_u32()
+        rt.tier[0][42] = 0
+        let caller = rt.frames[rt.frames.len()-1].base
+        let window = caller+rt.tier[0][43].to_u32()
+        let argc = rt.tier[0][44].to_u32()
+        let dst = caller+rt.tier[0][45].to_u32()
+        push_frame(mut rt,window,argc,UNDEFINED,dst)?
+        let fi = rt.frames.len()-1
+        let base = rt.frames[fi].base
+        for i in 0u32..width { rt.stack[base+i] = Value { bits:rt.tier[0][64+i] } }
+        rt.frames[fi].pc = rt.tier[0][46].to_u32()
+        rt.tier[0][60] += 1
+    }
+    let frame = rt.frames[rt.frames.len()-1]
+    let d = decode_base(rt,frame.pc)
+    if d.op == CALL || d.op == BARE_CALL {
+        let f = rt.stack[frame.base+d.b]
+        if rt.class_of(f) == CLASS_FUNCTION {
+            let number = rt.heap[f.ix()+2].to_u32()
+            opt_remember(mut rt,OptObservation { func:frame.func,pc:frame.pc,target:f.bits,number })
+        }
+    }
+}
