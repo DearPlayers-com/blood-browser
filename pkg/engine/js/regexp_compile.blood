@@ -106,7 +106,7 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
         flags, group_count: t.groups, group_names: []
         code: [], frontier: [], regs: (t.groups + 1) * 2, loops: [], text: [], refs: [], tries: []
         bits: [], shuffle: [], wide: [], ranges: [], tables: [], canon_from: [], canon_to: []
-        seek: Seek.Every, seek_from: 0, seek_len: 0, seek_class: 0, seek_end: true, need: EOF, lead: 0
+        seek: Seek.Every, literal_bytes: [], seek_from: 0, seek_len: 0, seek_class: 0, seek_end: true, need: EOF, lead: 0
         memo: [], spots: [], live: [], slots: 0
     }
     // Classes keep the numbers of the tree's sets.
@@ -768,6 +768,12 @@ priv fn plan_seek(mut r: Regex) {
         if i.op == .Text {
             for k in 0..i.b { units.push(r.text[(i.a + k).to_u64()]) }
             continue
+        }
+        if i.op == .Match && r.group_count == 0 && units.len() <= 64 {
+            for u in units {
+                if u > 255 { r.literal_bytes.clear(); break }
+                r.literal_bytes.push(u.to_u8())
+            }
         }
         if units.is_empty() && (i.op == .Run || i.op == .RunLazy) && r.loops[i.a.to_u64()].most == INF && r.slots > 0 { r.lead = i.a + 1 }
         break

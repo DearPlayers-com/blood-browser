@@ -767,6 +767,18 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
     let n: u64 = input.len()
     if start > n { return false }
     if r.minimum > n - start { return false }
+    // A complete literal needs neither a second comparison nor VM dispatch.
+    if !r.literal_bytes.is_empty() {
+        let len = r.literal_bytes.len()
+        let hit = if sticky {
+            if !input[start..start + len].eq(r.literal_bytes) { return false }
+            start
+        } else { std.bytes.find(input, start, n, r.literal_bytes) }
+        if hit == n { return false }
+        out[0] = hit.to_i64()
+        out[1] = (hit + len).to_i64()
+        return true
+    }
     let at: u64 = start
     if r.exact_tail {
         if sticky && start != n - r.minimum { return false }
