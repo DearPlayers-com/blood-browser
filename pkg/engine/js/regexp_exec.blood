@@ -841,7 +841,23 @@ pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, 
                 .Run => {
                     let l = r.loops[inst.a.to_u64()]
                     let max_end = if l.most == INF || l.most.to_u64() > n - pos { n } else { pos + l.most.to_u64() }
-                    let end = latin_run(r, l.class, input, pos, max_end)
+                    // Most runs are short. Enter the vector scanner only
+                    // after consuming eight members without a mismatch.
+                    let end = pos
+                    let row = l.class.to_u64() * 4
+                    while end < max_end {
+                        let ch = input[end]
+                        if ((r.bits[row + (ch >> 6).to_u64()] >> (ch & 63).to_u64()) & 1) == 0 { break }
+                        end += 1
+                        if end - pos == 8 && max_end - end >= 32 {
+                            end = latin_run(r, l.class, input, end, max_end)
+                            break
+                        }
+                    }
+                    // Every later start inside an unbounded leading run
+                    // reaches the same end or fails its minimum. On failure
+                    // resume there. out[0] still holds the original start.
+                    if r.lead == inst.a + 1 && end > at { at = end - 1 }
                     if end - pos < l.least.to_u64() { ok = false; break }
                     pos = end
                 }
