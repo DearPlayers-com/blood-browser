@@ -887,7 +887,7 @@ priv fn literal_cell(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) ->
 priv fn branch_truth(mut m:jsjit.X64, truth:bool, target:u32, miss:u32) {
     let integer = m.label()
     let special = m.label()
-    let test = m.label()
+    let truth_flags = m.label()
     check_tag(mut m,false,TAG_INT)
     m.jump(4,integer)
     check_tag(mut m,false,TAG_SPECIAL)
@@ -897,13 +897,13 @@ priv fn branch_truth(mut m:jsjit.X64, truth:bool, target:u32, miss:u32) {
     m.emit([0x89,0xc0])
     bounded(mut m,miss)
     m.emit([0x80,0x7c,0xc2,4,CLASS_HOST_ALL])
-    m.jump(16,test)
+    m.jump(16,truth_flags)
     m.bind(special)
     m.emit([0x83,0xf0,3])
     // Zero iff true; invert the sense used by the integer case.
     m.emit([0x0f,0x94,0xc0,0x0f,0xb6,0xc0])
     m.bind(integer)
     m.emit([0x85,0xc0])
-    m.bind(test)
+    m.bind(truth_flags)
     m.jump(if truth { 5 } else { 4 },target)
 }
