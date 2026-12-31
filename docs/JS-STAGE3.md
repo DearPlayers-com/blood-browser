@@ -135,3 +135,94 @@ change for compiler headroom came after this app build.
   passes, 743 skipped with both BLOOD_JS_JIT=0 and baseline. This selects
   tier policy, not unconditional compilation of cold bytecodes. This
   test preceded the final call-position representation change.
+
+## Seven-repeat final browser comparison
+
+Full application cold build succeeded (BLOOD_QUERY_V2_COLD=1,
+./install.sh build --update-mode off --prefix /tmp/cold3).
+Both plain and opt-in JS smoke runs passed 54/54. The five engines
+ran in a single rotating invocation on cores 4–11, 40 rounds, Chrome
+151.0.7922.108 stable. All 805 cells completed; all checksums agreed.
+Use the same tiergap command for the control and final sets, with
+--engines FILE --repeats 7 --ref chrome --out OUT, then
+python3 bench/js/tiergap/compare.py OUT. Set BLOOD_JS_JIT=0 for
+old-browser and plain; use baseline on the identical new executable
+for the third column. Chrome-jitless uses --js-flags=--jitless.
+
+Times are ms per call. B/P is baseline/plain; P/O is plain/old;
+smaller is better. Exits/k counts side exits (not normal RET) per
+1000 native bytecode attempts, not per 1000 JS operations. There is no
+per-fetch counter in the cold interpreter; the old baselineCold field
+is reserved and zero. Retired is the sum over all repetitions. Bytes
+exclude the shared stubs, maps and data; ns is emission and fixups,
+not publication. CDP deltas include the kernel preparation, warm-up
+and batches, not only steady state. No primary timing uses TSC mode.
+
+plain/old-browser: 1.014×; paired repeats 0.990, 1.029, 0.993, 0.935, 1.058, 0.994, 1.077 (median 0.994).
+baseline/plain: 0.469×; paired repeats 0.464, 0.469, 0.450, 0.467, 0.473, 0.492, 0.484 (median 0.469).
+
+| Group | Engine | × Chrome | × jitless | first × Chrome |
+|---|---|---:|---:|---:|
+|page|old-browser|23.321|1.620|1.225|
+|page|plain|23.647|1.643|1.201|
+|page|baseline|11.096|0.771|0.834|
+|builtin|old-browser|3.758|1.666|1.149|
+|builtin|plain|3.967|1.759|1.166|
+|builtin|baseline|3.845|1.705|1.095|
+|react|old-browser|11.288|1.624|1.202|
+|react|plain|11.941|1.718|1.211|
+|react|baseline|11.153|1.604|1.253|
+|numeric|old-browser|10.645|1.163|0.909|
+|numeric|plain|10.445|1.141|0.929|
+|numeric|baseline|4.668|0.510|0.417|
+
+| Kernel | Old | Plain | Baseline | Chrome | Jitless | B/P | P/O | Exits/k | B/op | ns/op | Retired |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|prop_mono|3.4182|3.5167|0.5253|0.0730|1.8957|0.149|1.029|0.21|84.1|426.6|14|
+|prop_poly|2.4889|2.5688|0.3264|0.0755|1.4700|0.127|1.032|0.34|81.2|449.8|7|
+|call_fn|5.7750|5.9286|1.4200|0.0600|3.2105|0.240|1.027|0.67|78.2|405.0|7|
+|call_method|3.6417|3.6750|1.9263|0.0973|2.4454|0.524|1.009|3.50|89.3|585.7|148|
+|closure|2.2474|2.1737|0.7742|0.0799|0.9986|0.356|0.967|4.44|79.7|458.3|28|
+|alloc|3.2333|3.3333|1.1813|0.0155|2.7525|0.354|1.031|0.20|85.1|589.6|7|
+|array_iter|1.0359|1.0372|0.2046|0.0299|1.3470|0.197|1.001|0.45|86.9|398.1|7|
+|array_hof|1.6100|1.7200|1.6360|0.2301|0.9694|0.951|1.068|223.40|82.9|404.4|21|
+|spread|7.2250|7.3800|7.4000|0.4827|3.9259|1.003|1.021|68.33|69.9|521.0|67|
+|try_catch|2.4933|2.5733|1.1742|1.2400|2.5050|0.456|1.032|4.01|78.1|385.2|7|
+|vdom|3.1600|3.1900|3.6222|0.2045|1.6898|1.135|1.009|131.79|83.2|491.0|204|
+|richards|3.8091|3.9200|1.1250|0.0755|2.5059|0.287|1.029|1.57|83.9|314.6|60|
+|deltablue|6.4571|6.6667|4.4222|0.0778|4.5164|0.663|1.032|3.35|86.9|317.8|259|
+|search_regex|32.1000|29.7000|28.8000|3.0165|13.9588|0.970|0.925|77.21|85.4|518.9|14|
+|search_includes|33.6000|33.3500|34.7000|4.1619|13.4517|1.040|0.993|77.20|85.5|544.5|14|
+|search_loop|20.3000|20.8000|20.4000|3.5322|10.6262|0.981|1.025|77.84|86.3|610.1|350|
+|strings|3.5300|3.9200|3.6600|1.9580|3.5215|0.934|1.110|318.88|83.8|414.1|52|
+|map_set|1.4421|1.5095|1.5333|0.1128|0.6129|1.016|1.047|202.63|79.3|430.9|129|
+|json|1.2100|1.2242|1.1758|0.5254|0.6169|0.960|1.012|83.92|84.6|366.1|15|
+|react_update|36.0500|37.3000|32.3500|1.3991|18.4533|0.867|1.035|17.72|85.3|208.4|322|
+|react_mount|16.0250|17.3333|17.4333|3.2407|11.8767|1.006|1.082|25.10|86.2|215.8|140|
+|num_loop|3.3231|3.2429|0.6169|0.1361|4.5581|0.190|0.976|1.31|82.7|519.6|7|
+|num_dense|2.4684|2.4353|2.5571|0.5320|1.3315|1.050|0.987|260.93|83.5|421.8|14|
+
+Weighted: 85.2 bytes and 275.5 ns per static bytecode.
+
+The plain change is within the 2% target on the point estimate but
+the host does not resolve a 2% difference reliably. Baseline is 2.13×
+plain on page code. It beats the 0.8× jitless goal but misses 9×
+Chrome. React as a group is 1.07× faster, not 2×. Six kernels have
+slower medians, led by vdom (+13.5%); all six are inside their
+individual observed A/A min–max bands. Those bands are wide (e.g.
+vdom 0.586–1.344), not proof of no regression. Keep opt-in.
+
+A follow-up one-repeat profile of the same two React programs showed
+the bottleneck shifting. Including RET packets, update: RET 47.0%,
+BARE_CALL 34.0%, UN 13.9%, EXIT 3.9%, JFCMP 1.0%. Mount: RET 53.8%,
+BARE_CALL 22.5%, DEL 10.3%, UN 8.7%, EXIT 2.8%, CALL 1.6%.
+Investigate interpreted callees under retired parents, native call
+boundaries and DOM callbacks next. Costs of some built-ins still
+include full fallback; strict cost parity has not been demonstrated.
+
+Final cold binary reporter confirmation after packing, identical
+five-run protocol: plain 586/1194/1781 ms vs baseline 598/1320/1883
+ms (boot/form/total), +5.7% total. CDP medians: 44,066,423 attempts,
+762,012 native calls, 5,691 functions compiled, 30,296,101 compile ns,
+95 retirements. Plain reported zero for all five. Both comparisons
+after reuse show a remaining form regression, despite confirmed entry.
