@@ -78,7 +78,7 @@ def boundaries():
     for p,s in files.items():
         lines = s.splitlines(True)
         for i in reversed(range(len(lines))):
-            m = re.search(r'fn (\w+)\(mut \w+: (?:js\.)?(?:Runtime|web.Host),.* needs \{ jsjit.RunGenerated \}',lines[i])
+            m = re.search(r'fn (\w+)\(mut \w+:\s*(?:js\.)?(?:Runtime|web.Host),.* needs \{ jsjit.RunGenerated \}',lines[i])
             if not m or m[1] not in callbacks or 'entry: u64' in lines[i]:
                 continue
             assert lines[i].rstrip().endswith('{'), lines[i]
