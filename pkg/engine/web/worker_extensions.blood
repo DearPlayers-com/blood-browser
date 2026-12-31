@@ -3,7 +3,7 @@
 /// read files. Only the browser process can select the entry script.
 namespace web
 
-pub fn Page.addon_worker(mut p:Page, id:str, url:str, source:str, module:bool) {
+pub fn Page.addon_worker(mut p:Page, id:str, url:str, source:str, module:bool) needs { jsjit.RunGenerated } {
     p.host.platform.realm.worker_cls = CLS_SERVICE_WORKER_GLOBAL_SCOPE
     let _ = p.set_content("",url)
     let h = p.open_heap(p.top) ?? return
@@ -44,6 +44,7 @@ priv fn addon_globals(mut rt:js.Runtime, id:str) {
 }
 
 priv fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool {
+    provide { jsjit.RunGenerated.Off } {
     let a = js.Args { base,argc }
     let item = rt.arg(a,0)
     rt.ret = js.UNDEFINED
@@ -69,9 +70,10 @@ priv fn addon_call(mut rt:js.Runtime, op:u32, base:u32, argc:u32) -> bool {
         rt.host.platform.realm.addon_clicks.push(r)
     }
     true
+    }
 }
 
-pub fn Page.addon_clicked(mut p:Page, url:str, tab:u32) {
+pub fn Page.addon_clicked(mut p:Page, url:str, tab:u32) needs { jsjit.RunGenerated } {
     if p.host.platform.realm.worker_cls != CLS_SERVICE_WORKER_GLOBAL_SCOPE { return }
     let h = p.open_heap(p.top) ?? return
     p.runtimes[h.ix].set_deadline(deadline_in(5000))
@@ -79,7 +81,7 @@ pub fn Page.addon_clicked(mut p:Page, url:str, tab:u32) {
     p.close_heap(h)
 }
 
-priv fn addon_click(mut rt:js.Runtime, url:str, tab:u32) {
+priv fn addon_click(mut rt:js.Runtime, url:str, tab:u32) needs { jsjit.RunGenerated } {
     let t = rt.new_object()
     win_put(mut rt,t,"id",js.Value.uint(tab.to_u64()))
     win_text(mut rt,t,"url",url)

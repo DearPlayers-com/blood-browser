@@ -57,7 +57,7 @@ priv fn wd_modifier(ch: u32) -> u64 {
     match ch { 0xe008 | 0xe050 => MOD_SHIFT, 0xe009 | 0xe051 => MOD_CTRL, 0xe00a | 0xe052 => MOD_ALT, 0xe03d | 0xe053 => MOD_META, _ => 0 }
 }
 
-priv fn send_keys(mut rt: js.Runtime, text: str) {
+priv fn send_keys(mut rt: js.Runtime, text: str) needs { jsjit.RunGenerated } {
     let mods: u64 = 0
     for ch in text.chars() {
         let mask = wd_modifier(ch)
@@ -156,7 +156,7 @@ priv fn click_center(mut p: web.Page, a: NodeAt) -> base.Point fails { DriverErr
     fail inactive()
 }
 
-priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: std.json.Value) -> str fails { DriverError } {
+priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: std.json.Value) -> str needs { jsjit.RunGenerated } fails { DriverError } {
     let n = a.node
     p.host.enter(a.doc)
     let tag = tag_of(p.host.doc, n)
@@ -253,7 +253,7 @@ priv fn control_scroll(mut p: web.Page, a: NodeAt) {
     p.host.enter(p.top)
 }
 
-priv fn option_click(mut p: web.Page, a: NodeAt) fails { DriverError } {
+priv fn option_click(mut p: web.Page, a: NodeAt) needs { jsjit.RunGenerated } fails { DriverError } {
     p.host.enter(a.doc)
     let select = p.host.doc.at(a.node).parent
     if select.is_some() && tag_of(p.host.doc,select) == "optgroup" { select = p.host.doc.at(select).parent }

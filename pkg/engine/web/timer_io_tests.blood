@@ -1,6 +1,7 @@
 namespace web
 
 test "polling for the body cannot starve the script blocking the parser" {
+    provide { jsjit.RunGenerated.Off } {
     let io = net.Handle.offline()?
     let answer = io.rx.sink()
     defer answer.release()
@@ -20,4 +21,5 @@ test "polling for the body cannot starve the script blocking the parser" {
     }
     assert p.host.view.scripts.blocking == NO_SLOT
     assert p.host.doc.find(dom.PAGE, base.atom.BODY).is_some()
+    }
 }

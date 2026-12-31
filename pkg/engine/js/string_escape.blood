@@ -8,10 +8,12 @@ priv fn install_escape(mut rt: Runtime) {
 }
 
 priv fn escape_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    provide { jsjit.RunGenerated.Off } {
     let x = rt.arg(Args { base, argc }, 0)
     let v = legacy_escape(mut rt, x, id == 0) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
+    }
 }
 
 priv fn legacy_digits(rt: Runtime, c: Chars, at: u32, n: u32) -> Option<u32> {
@@ -25,7 +27,7 @@ priv fn legacy_digits(rt: Runtime, c: Chars, at: u32, n: u32) -> Option<u32> {
     .Some(v)
 }
 
-priv fn legacy_escape(mut rt: Runtime, x: Value, encode: bool) -> Value fails { Throw } {
+priv fn legacy_escape(mut rt: Runtime, x: Value, encode: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let s = rt.to_string(x)?
     let c = rt.chars(s)
     let b = StrBuf.new()

@@ -102,11 +102,11 @@ pub fn IDBTransaction.trace(tx: IDBTransaction, mut m: Trace) {
     for v in tx.wrappers.values_view() { m.value(v) }
 }
 
-pub fn IDBRequest_result(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+pub fn IDBRequest_result(mut rt: js.Runtime, this: Handle) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     if !rt.host.slots.idb_request.at[this.ix].done { fail win_error(mut rt, "InvalidStateError", "Request pending") }
     rt.host.slots.idb_request.at[this.ix].result
 }
-pub fn IDBRequest_error(mut rt: js.Runtime, this: Handle) -> js.Value fails { js.Throw } {
+pub fn IDBRequest_error(mut rt: js.Runtime, this: Handle) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     if !rt.host.slots.idb_request.at[this.ix].done { fail win_error(mut rt, "InvalidStateError", "Request pending") }
     rt.host.slots.idb_request.at[this.ix].error
 }
@@ -115,13 +115,13 @@ pub fn IDBRequest_transaction(rt: js.Runtime, this: Handle) -> js.Value { rt.hos
 pub fn IDBRequest_ready_state(rt: js.Runtime, this: Handle) -> IDBRequestReadyState {
     if rt.host.slots.idb_request.at[this.ix].done { .Done } else { .Pending }
 }
-priv fn check_idb_origin(mut rt: js.Runtime) fails { js.Throw } {
+priv fn check_idb_origin(mut rt: js.Runtime) needs { jsjit.RunGenerated } fails { js.Throw } {
     let i = rt.host.platform.realm.worker_ix
     let origin = if i < rt.host.platform.workers.len() { rt.host.platform.workers[i].origin.clone() } else { Window_origin(rt) }
     if origin == "null" || origin.is_empty() { fail win_error(mut rt,"SecurityError","IndexedDB requires a non-opaque origin") }
 }
 
-pub fn IDBFactory_open(mut rt: js.Runtime, move name: str, version: Option<u64>) -> Handle fails { js.Throw } {
+pub fn IDBFactory_open(mut rt: js.Runtime, move name: str, version: Option<u64>) -> Handle needs { jsjit.RunGenerated } fails { js.Throw } {
     check_idb_origin(mut rt)?
     if version is .Some(0) { fail rt.type_error("The version provided must not be 0.") }
     let h = rt.host.slots.idb_request.add(IDBRequest { name: move name, version: version ?? 0 }, CLS_IDB_OPEN_DB_REQUEST)
@@ -129,12 +129,12 @@ pub fn IDBFactory_open(mut rt: js.Runtime, move name: str, version: Option<u64>)
     win_job(mut rt, 6, [v], 0)
     h
 }
-pub fn IDBFactory_delete_database(mut rt: js.Runtime, move name: str) -> Handle fails { js.Throw } {
+pub fn IDBFactory_delete_database(mut rt: js.Runtime, move name: str) -> Handle needs { jsjit.RunGenerated } fails { js.Throw } {
     let h = IDBFactory_open(mut rt, move name, .None)?
     rt.host.slots.idb_request.at[h.ix].deleting = true
     h
 }
-pub fn IDBFactory_databases(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
+pub fn IDBFactory_databases(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     check_idb_origin(mut rt)?
     restore_databases(mut rt)
     let out = rt.new_array([])
@@ -150,11 +150,11 @@ pub fn IDBFactory_databases(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     out
 }
 
-priv fn idb_fire(mut rt: js.Runtime, v: js.Value, name: str) -> bool {
+priv fn idb_fire(mut rt: js.Runtime, v: js.Value, name: str) -> bool needs { jsjit.RunGenerated } {
     let h = new_event(mut rt, CLS_EVENT, name, EventInit { bubbles: name == "error" || name == "abort", cancelable: name == "error" })
     dispatch_event(mut rt, unwrap(rt, v), h, true)
 }
-priv fn idb_changed(mut rt: js.Runtime, target: js.Value, name: str, old: u64, next: js.Value) {
+priv fn idb_changed(mut rt: js.Runtime, target: js.Value, name: str, old: u64, next: js.Value) needs { jsjit.RunGenerated } {
     let h = new_event(mut rt, CLS_IDB_VERSION_CHANGE_EVENT, name, EventInit {})
     event_field(mut rt, h, "oldVersion", js.Value.uint(old))
     event_field(mut rt, h, "newVersion", next)
@@ -167,7 +167,7 @@ priv fn store_names(db: IDBDatabase) -> Vec<str> {
     names
 }
 
-priv fn new_transaction(mut rt: js.Runtime, db: u32, move names: Vec<str>, mode: str, open: js.Value) -> Handle {
+priv fn new_transaction(mut rt: js.Runtime, db: u32, move names: Vec<str>, mode: str, open: js.Value) -> Handle needs { jsjit.RunGenerated } {
     let database = wrap_idb_database(mut rt, Handle { ix: db })
     let version = rt.host.slots.idb_database.at[db].version
     let before: Vec<IdbStore> = if mode != "versionchange" { [] } else { rt.host.slots.idb_database.at[db].stores.clone() }
@@ -180,7 +180,7 @@ priv fn new_transaction(mut rt: js.Runtime, db: u32, move names: Vec<str>, mode:
     h
 }
 
-priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
+priv fn open_idb(mut rt: js.Runtime, request: js.Value) needs { jsjit.RunGenerated } {
     restore_databases(mut rt)
     let i = unwrap(rt, request).ix
     let name = rt.host.slots.idb_request.at[i].name.clone()
@@ -241,7 +241,7 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     // The upgrade remains active through requests issued by the versionchange transaction.
 }
 
-priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
+priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) needs { jsjit.RunGenerated } {
     let i = unwrap(rt, tx).ix
     if rt.host.slots.idb_transaction.at[i].done || rt.host.slots.idb_transaction.at[i].pending != 0 { return }
     let db: u32 = rt.host.slots.idb_transaction.at[i].db
@@ -287,7 +287,7 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
     }
 }
 
-priv fn idb_job(mut rt: js.Runtime, kind: u32, value: js.Value) fails { js.Throw } {
+priv fn idb_job(mut rt: js.Runtime, kind: u32, value: js.Value) needs { jsjit.RunGenerated } fails { js.Throw } {
     if kind == 6 { open_idb(mut rt, value); return }
     if kind == 8 { finish_transaction(mut rt, value); return }
     let i = unwrap(rt, value).ix
@@ -330,15 +330,15 @@ pub fn IDBDatabase_name(rt: js.Runtime, this: Handle) -> str { rt.host.slots.idb
 pub fn IDBDatabase_version(rt: js.Runtime, this: Handle) -> u64 { rt.host.slots.idb_database.at[this.ix].version }
 pub fn IDBDatabase_close(mut rt: js.Runtime, this: Handle) { rt.host.slots.idb_database.at[this.ix].closed = true }
 
-priv fn idb_names(mut rt: js.Runtime, names: Vec<str>) -> js.Value {
+priv fn idb_names(mut rt: js.Runtime, names: Vec<str>) -> js.Value needs { jsjit.RunGenerated } {
     let h = add_dom_string_list(mut rt, DOMStringList { values: names.clone() })
     wrap_dom_string_list(mut rt, h)
 }
-pub fn IDBDatabase_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value {
+pub fn IDBDatabase_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value needs { jsjit.RunGenerated } {
     let names = store_names(rt.host.slots.idb_database.at[this.ix])
     idb_names(mut rt, names)
 }
-pub fn IDBDatabase_transaction(mut rt: js.Runtime, this: Handle, stores: js.Value, mode: IDBTransactionMode, opts: IDBTransactionOptions) -> Handle fails { js.Throw } {
+pub fn IDBDatabase_transaction(mut rt: js.Runtime, this: Handle, stores: js.Value, mode: IDBTransactionMode, opts: IDBTransactionOptions) -> Handle needs { jsjit.RunGenerated } fails { js.Throw } {
     if mode is .Versionchange { fail rt.type_error("Invalid transaction mode") }
     let names: Vec<str> = []
     if stores.is_object() {
@@ -365,12 +365,12 @@ pub fn IDBTransaction_mode(mut rt: js.Runtime, this: Handle) -> js.Value {
 }
 pub fn IDBTransaction_error(rt: js.Runtime, this: Handle) -> js.Value { rt.host.slots.idb_transaction.at[this.ix].error }
 pub fn IDBTransaction_durability(rt: js.Runtime, this: Handle) -> IDBTransactionDurability { rt.host.slots.idb_transaction.at[this.ix].durability }
-pub fn IDBTransaction_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value {
+pub fn IDBTransaction_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value needs { jsjit.RunGenerated } {
     let names = rt.host.slots.idb_transaction.at[this.ix].names.clone()
     names.sort()
     idb_names(mut rt, names)
 }
-pub fn IDBTransaction_abort(mut rt: js.Runtime, this: Handle) fails { js.Throw } {
+pub fn IDBTransaction_abort(mut rt: js.Runtime, this: Handle) needs { jsjit.RunGenerated } fails { js.Throw } {
     let tx: view IDBTransaction = rt.host.slots.idb_transaction.at[this.ix]
     if tx.done || tx.abort || tx.committing { fail win_error(mut rt, "InvalidStateError", "Transaction inactive") }
     let db = tx.db
@@ -388,7 +388,7 @@ pub fn IDBTransaction_abort(mut rt: js.Runtime, this: Handle) fails { js.Throw }
         rt.host.slots.idb_transaction.at[this.ix].restored = true
     }
 }
-pub fn IDBTransaction_commit(mut rt: js.Runtime, this: Handle) fails { js.Throw } {
+pub fn IDBTransaction_commit(mut rt: js.Runtime, this: Handle) needs { jsjit.RunGenerated } fails { js.Throw } {
     let tx: view IDBTransaction = rt.host.slots.idb_transaction.at[this.ix]
     if tx.done || tx.abort || tx.committing { fail win_error(mut rt, "InvalidStateError", "Transaction inactive") }
     if tx.cloning || tx.turn != rt.host.platform.realm.idb_turn { fail win_error(mut rt,"InvalidStateError","Inactive transaction") }
@@ -404,7 +404,7 @@ priv fn idb_parent(rt: js.Runtime, r: Ref) -> Ref {
     if r.cls == CLS_IDB_TRANSACTION { return unwrap(rt, rt.host.slots.idb_transaction.at[r.ix].database) }
     NO_REF
 }
-priv fn idb_listener_exception(mut rt: js.Runtime, target: Ref) {
+priv fn idb_listener_exception(mut rt: js.Runtime, target: Ref) needs { jsjit.RunGenerated } {
     if target.cls != CLS_IDB_REQUEST && target.cls != CLS_IDB_OPEN_DB_REQUEST { return }
     let tx = idb_parent(rt, target)
     if tx.cls != CLS_IDB_TRANSACTION || rt.host.slots.idb_transaction.at[tx.ix].done { return }

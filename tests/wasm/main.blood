@@ -8,6 +8,7 @@ priv fn clock(mut rt: js.Runtime, _id: u32, _base: u32, _argc: u32) -> bool {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    provide { jsjit.RunGenerated.Off } {
     let args = std.os.args()
     if args.is_empty() { return 2 }
     let rt = js.Runtime.new()?
@@ -47,4 +48,5 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
     }
     std.sys.Stdio.write_out("$report\n")?
     0
+    }
 }

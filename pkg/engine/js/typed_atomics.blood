@@ -19,12 +19,14 @@ priv fn install_atomics(mut rt: Runtime) {
 }
 
 priv fn atomics_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+    provide { jsjit.RunGenerated.Off } {
     let v = atomic_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
+    }
 }
 
-priv fn atomic_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
+priv fn atomic_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let v = rt.arg(a, 0)
     if id == 0 {
         let n = rt.to_integer(v)?
@@ -99,7 +101,7 @@ priv fn queue_waiter(mut rt: Runtime, buffer: Value, pos: u64, timeout: f64) -> 
     promise
 }
 
-priv fn notify_waiters(mut rt: Runtime, buffer: Value, pos: u64, count: u64) -> Value fails { Throw } {
+priv fn notify_waiters(mut rt: Runtime, buffer: Value, pos: u64, count: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let queue = rt.hidden(buffer, 3)
     if queue.is_undefined() { return Value.int(0) }
     let pending = rt.new_array([])

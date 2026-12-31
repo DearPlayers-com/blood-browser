@@ -1,6 +1,7 @@
 namespace web
 
 test "window names stay live across rename, reordering, shadowing and removal" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     rt.host.set_content("<form name=whichOne></form><div id=whichOne></div><img id=last>", "https://example.test/")
@@ -15,6 +16,7 @@ test "window names stay live across rename, reordering, shadowing and removal" {
         im.remove();d.id='anotherName';f.remove();
         ok && window.anotherName===d && !('whichOne' in window) && !('xyzMissing' in window)
         """)? == js.TRUE
+    }
 }
 
 test "frame name lookup uses tree order and excludes detached owners" {
