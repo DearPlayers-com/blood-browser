@@ -470,3 +470,27 @@ test "a small unnamed primitive keeps its separate source and result budgets" {
     assert rt.eval_script(source, "")? == Value.int(1)
     assert !rt.terminated
 }
+
+test "replacing tail frames keeps caller arguments and handler destinations intact" {
+    verify_script("""
+        'use strict';
+        function odd(n, x) {
+          if (!n) throw x;
+          return obj.even(n-1, x+1, 42);
+        }
+        const obj = {even(n, x, extra) {
+          if (!n) return this === obj && extra === 42 ? x : -1;
+          return odd(n-1, x+1);
+        }};
+        function run(n, marker) {
+          try { return odd(n, 5) + marker }
+          catch (v) { return v + marker + 100 }
+        }
+        run(301, 7) + ':' + run(302, 9)
+        """, "313:416")?
+    verify_script("""
+        function sloppy(x) { return this === globalThis ? x + 1 : -1 }
+        function strict(x) { 'use strict'; return sloppy(x) }
+        strict(3) + strict(5)
+        """, "10")?
+}

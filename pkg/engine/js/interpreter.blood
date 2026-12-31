@@ -900,51 +900,60 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                             if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                         }
                     }
-                    if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
-                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) {
+                    let tail = op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
+                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a)
+                    let args = base + b
+                    let window = NIL
+                    if tail {
                         // Never overwrite argument registers borrowed from our caller.
                         // Reuse the same private window across the entire tail chain.
-                        let start = if frame.window == NIL { base } else { frame.window }
-                        for i in 0..c + 2 { rt.stack[start + i] = rt.stack[base + b + i] }
-                        rt.leave_frames(fi)
-                        rt.top = start + c + 2
-                        push_frame(mut rt, start, c, UNDEFINED, frame.dst)?
-                        rt.frame_slots[fi].window = start
-                    } else {
-                        let top = rt.top
-                        let args = base + b
-                        // Nullish receivers in sloppy functions need the global,
-                        // not ToObject. Only substitute in the callee's register;
-                        // the caller still owns the original argument window.
-                        let end = top.to_u64() + rt.funcs[n].regs.to_u64()
-                        let receiver = rt.stack[args+1]
-                        let global = plain && !rt.funcs[n].strict && receiver.is_nullish()
-                        if op != NEW && fi < 15999 && end <= rt.max_stack && end <= rt.stack.len() &&
-                            rt.units[rt.funcs[n].unit].realm == rt.realm &&
-                            (plain || (rt.funcs[n].start != NIL && !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
-                                (rt.funcs[n].kind is .Normal | .Method))) &&
-                            (global || rt.funcs[n].strict || receiver.is_object()) {
-                            let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
-                            rt.stack[top] = UNDEFINED
-                            rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
-                            rt.stack[top+2] = if global { rt.intrinsics[rt.realm * INTRINSICS + P_GLOBAL] } else { receiver }
-                            rt.stack[top+3] = f
-                            rt.stack[top+4] = UNDEFINED
-                            for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
-                            rt.top = end.to_u32()
-                            frame = Frame { pc:rt.funcs[n].start+copied, base:top,
-                                first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
-                                handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
-                            if rt.host.tools.recording_coverage { record_hit(mut rt, n) }
-                            rt.enter_frame(frame)
-                            fi += 1
-                            base = top
-                            pc = frame.pc
-                            continue
-                        }
-                        push_frame(mut rt, args, c, target, dst)?
-                        fi += 1
+                        window = if frame.window == NIL { base } else { frame.window }
+                        for i in 0..c + 2 { rt.stack[window + i] = rt.stack[args + i] }
+                        args = window
+                        dst = frame.dst
+                        rt.top = window + c + 2
                     }
+                    let top = rt.top
+                    // Nullish receivers in sloppy functions need the global,
+                    // not ToObject. Only substitute in the callee's register;
+                    // the caller still owns the original argument window.
+                    let end = top.to_u64() + rt.funcs[n].regs.to_u64()
+                    let receiver = rt.stack[args+1]
+                    let global = plain && !rt.funcs[n].strict && receiver.is_nullish()
+                    let slot = if tail { fi } else { fi + 1 }
+                    if op != NEW && fi < 15999 && slot < rt.frame_slots.len() &&
+                        end <= rt.max_stack && end <= rt.stack.len() &&
+                        rt.units[rt.funcs[n].unit].realm == rt.realm &&
+                        (plain || (rt.funcs[n].start != NIL && !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
+                            (rt.funcs[n].kind is .Normal | .Method))) &&
+                        (global || rt.funcs[n].strict || receiver.is_object()) {
+                        let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
+                        rt.stack[top] = UNDEFINED
+                        rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
+                        rt.stack[top+2] = if global { rt.intrinsics[rt.realm * INTRINSICS + P_GLOBAL] } else { receiver }
+                        rt.stack[top+3] = f
+                        rt.stack[top+4] = UNDEFINED
+                        for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
+                        rt.top = end.to_u32()
+                        frame = Frame { window, pc:rt.funcs[n].start+copied, base:top,
+                            first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
+                            handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
+                        if rt.host.tools.recording_coverage { record_hit(mut rt, n) }
+                        // A tail call replaces an ordinary frame. No depth
+                        // change, root churn or intermediate empty slot.
+                        rt.frame_slots[slot] = frame
+                        if !tail {
+                            rt.frames.push(FrameRoot { new_target: UNDEFINED })
+                            rt.frame_depth = slot + 1
+                        }
+                        fi = slot
+                        base = top
+                        pc = frame.pc
+                        continue
+                    }
+                    if tail { rt.leave_frames(fi) }
+                    push_frame(mut rt, args, c, target, dst)?
+                    if tail { rt.frame_slots[fi].window = window } else { fi += 1 }
                     frame = rt.frame_slots[fi]
                     base = frame.base
                     pc = frame.pc
@@ -1025,9 +1034,9 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             }
             RET | EXIT | RESUME => {
                 let v = rt.stack[dst]
-                if op == RET && frame.window == NIL && fi > entry && rt.handlers.len() == frame.handler {
+                if op == RET && fi > entry && rt.handlers.len() == frame.handler {
                     if frame.flags == 0 {
-                        rt.top = base
+                        rt.top = if frame.window == NIL { base } else { frame.window }
                         rt.leave_frames(fi)
                         rt.stack[frame.dst] = v
                         fi -= 1
@@ -1037,7 +1046,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                         pc = frame.pc
                         continue
                     }
-                    if frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
+                    if frame.window == NIL && frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
                         let ret_val = if v.is_object() { v } else { rt.stack[base + 2] }
                         rt.top = base
                         rt.leave_frames(fi)
