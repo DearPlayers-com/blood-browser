@@ -183,16 +183,60 @@ priv fn link_names(mut rt: Runtime, unit: u32) {
     for id in ids { if id != NIL { let _ = rt.unit_name(unit, id) } }
 }
 
+/// ARRAY and REST have all the values already. Reserve both cells together,
+/// but keep separate headers: the list can grow or be retired independently.
+@overflow(wrap)
+priv fn stack_array(mut rt: Runtime, start: u32, n: u32) -> Value {
+    if n == 0 { return rt.new_array_sized(0) }
+    if n > 0x0010_0000 {
+        let v = rt.new_array([])
+        for i in 0u32..n { rt.array_push(v, rt.stack[start + i]) }
+        return v
+    }
+    let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 0)
+    let cap = n | 1
+    let o = rt.alloc(5 + cap)
+    rt.heap[o] = head(CLASS_ARRAY, shape, 4)
+    rt.heap[o + 1] = (o + 4).to_u64()
+    rt.heap[o + 2] = Value.int(n.to_i32()).bits
+    rt.heap[o + 3] = UNDEFINED.bits
+    rt.heap[o + 4] = head(KIND_LIST, cap, 0)
+    for i in 0u32..n { rt.heap[o + 5 + i] = rt.stack[start + i].bits }
+    if cap != n { rt.heap[o + 5 + n] = EMPTY.bits }
+    Value.object(o)
+}
+
+/// RECORD shapes have only inline data properties.
+@overflow(wrap)
+priv fn stack_record(mut rt: Runtime, shape: u32, start: u32) -> Value {
+    let n = rt.shapes[shape].count
+    let words = rt.shapes[shape].words.to_u32()
+    let o = rt.alloc(words)
+    rt.heap[o] = head(CLASS_OBJECT, shape, words)
+    rt.heap[o + 1] = 0
+    for i in 0u32..n { rt.heap[o + 2 + i] = rt.stack[start + i].bits }
+    for i in o + 2 + n..o + words { rt.heap[i] = UNDEFINED.bits }
+    Value.object(o)
+}
+
 priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     let info = rt.funcs[number]
     let id = rt.units[info.unit].tree.funcs[info.index].name
     let name = if id == NIL { EMPTY_STRING } else { rt.unit_name(info.unit, id) }
-    let f = rt.new_object_with(rt.proto(function_proto(rt.units[info.unit].tree.funcs[info.index])), CLASS_FUNCTION, 6)
-    rt.set_hidden(f, 0, Value.raw(number.to_u64()))
-    rt.set_hidden(f, 1, env)
-    rt.set_hidden(f, 4, name)
-    rt.heap[f.ix()] |= HF_LAZY
-    f
+    let proto = rt.proto(function_proto(rt.units[info.unit].tree.funcs[info.index]))
+    let shape = rt.root_shape(proto.ix(), CLASS_FUNCTION, 6, 0)
+    // Six hidden slots, no property slots. Initialize once, including the
+    // unused home object, fields and auxiliary state traced by the GC.
+    let o = rt.alloc(8)
+    rt.heap[o] = head(CLASS_FUNCTION, shape, 8) | HF_LAZY
+    rt.heap[o + 1] = 0
+    rt.heap[o + 2] = Value.raw(number.to_u64()).bits
+    rt.heap[o + 3] = env.bits
+    rt.heap[o + 4] = UNDEFINED.bits
+    rt.heap[o + 5] = UNDEFINED.bits
+    rt.heap[o + 6] = name.bits
+    rt.heap[o + 7] = UNDEFINED.bits
+    Value.object(o)
 }
 
 /// The object that constructor `f` makes for `new target`, with room for the `names` that `f` sets on it.
@@ -660,19 +704,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 rt.array_push(rt.stack[dst], v)
             }
             ARRAY => {
-                let v = rt.new_array_sized(b)
-                let list = rt.elems(v.ix())
-                for i in 0u32..b { rt.heap[list + 1 + i] = rt.stack[base + c + i].bits }
-                rt.stack[dst] = v
+                rt.stack[dst] = stack_array(mut rt, base + c, b)
             }
             CLOSURE => {
                 let env = rt.stack[base + 1]
                 rt.stack[dst] = closure(mut rt, b, env)
             }
             RECORD => {
-                let o = rt.new_cell(b)
-                for i in 0u32..rt.shapes[b].count { rt.heap[o + 2 + i] = rt.stack[base + c + i].bits }
-                rt.stack[dst] = Value.object(o)
+                rt.stack[dst] = stack_record(mut rt, b, base + c)
             }
             ENUM_NEXT => {
                 let cursor = base + c
@@ -1326,11 +1365,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         }
         TO_ARGS => { out = arguments_object(mut rt, frame, env) }
         REST => {
-            out = rt.new_array([])
-            for i in b..frame.argc {
-                let v = rt.stack[frame.args + i]
-                rt.array_push(out, v)
-            }
+            out = stack_array(mut rt, frame.args + b, frame.argc.saturating_sub(b))
         }
         CALL_LIST | NEW_LIST | DIRECT_LIST => {
             let f = rt.stack[base + b]
