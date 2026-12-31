@@ -16,6 +16,7 @@ AUTOMATE A WORKFLOW
   render URL --outputs LIST         Produce JSON output from one visit
   extract URL --spec JSON           Pull structured data with CSS selectors
   eval URL --script JS              Run JavaScript in the page
+  resolve URL --out FILE            Solve a DataDome audio challenge and save cookies
   pdf URL -o page.pdf               Print a page to PDF
   run FILE.js                       Execute a page script without a model
 
@@ -454,7 +455,7 @@ priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
     c.page.clone()
 }
 
-priv fn command(args: Vec<str>, entered: u64) -> u8 needs { jsjit.Native, std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys } fails { ApiError, cli.Usage, std.sys.IoError } {
+priv fn command(args: Vec<str>, entered: u64) -> u8 needs { jsjit.Native, std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { ApiError, cli.Usage, std.sys.IoError } {
     let cmd = args.get(0) ?? "help"
     match cmd {
         "version" | "--version" | "-V" => { std.sys.Stdio.write_out("blood-browser $VERSION\n")?; return 0 }
@@ -464,6 +465,7 @@ priv fn command(args: Vec<str>, entered: u64) -> u8 needs { jsjit.Native, std.sy
         }
         "reference" => { std.sys.Stdio.write_out(reference_json())?; return 0 }
         "doctor" => return doctor()?
+        "resolve" => return resolve_command(args)?
         "help" | "--help" | "-h" => { let _ = cli.matches(page_spec_with_intro(color_help()), ["--help"])?; return 0 }
         _ => ()
     }

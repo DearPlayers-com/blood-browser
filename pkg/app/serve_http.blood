@@ -19,6 +19,7 @@ pub struct ReqHead {
     pub origin: str = ""
     pub fetch_site: str = ""
     pub authorization: str = ""
+    pub x_agent_token: str = ""
     pub accept: str = ""
     pub content_type: str = ""
     pub request_id: str = ""
@@ -135,6 +136,8 @@ pub fn read_head(rx: [u8], scanned: u64) -> HeadStep {
             if auth { return .Bad { status: 400, why: "more than one Authorization header" } }
             auth = true
             h.authorization = move value
+        } else if same_name(name, "x-agent-token") {
+            h.x_agent_token = move value
         } else if same_name(name, "accept") {
             h.accept = move value
         } else if same_name(name, "content-type") {

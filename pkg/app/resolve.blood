@@ -1,0 +1,357 @@
+/// DataDome audio-challenge resolver for Blood Browser.
+///
+/// `blood-browser resolve URL --out FILE` opens URL in a fresh browser context,
+/// runs Garena's page-side player_id_login, answers the delivery-frame audio
+/// challenge through the browser page itself, retries the login, and writes the
+/// resolved cookie jar. Speech-to-text uses the Google speech endpoint with
+/// FLAC conversion (requires `curl` and `flac`, plus BLOOD_RESOLVE_GOOGLE_KEY).
+namespace app
+
+priv const RESOLVE_HELP: str = """
+blood-browser resolve [URL] --out FILE [--player-id ID] [--app-id N]
+  Open URL (default https://shop.garena.my/?app=100067), run player_id_login
+  in the page, solve its DataDome audio challenge, and write the resolved
+  cookie jar to FILE.
+
+  Requires BLOOD_RESOLVE_GOOGLE_KEY in the environment, and curl + flac on PATH.
+"""
+
+priv const RESOLVE_JS: str = r#"
+const sleep = async (ms) => { await page.wait(ms); };
+const loginExpr = `(async () => {
+  try {
+    const r = await fetch('/api/auth/player_id_login', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login_id: ${JSON.stringify(playerId)}, app_id: ${appId} })
+    });
+    return { status: r.status, xdd: r.headers.get('x-dd-b'), body: (await r.text()).slice(0, 300) };
+  } catch (e) { return { status: 0, err: String(e) }; }
+})()`;
+const audioButtonExpr = `(function () {
+  var b = document.querySelector('#captcha__audio__button') ||
+          document.querySelector('button[class*="audio"]') ||
+          document.querySelector('[class*="audio-captcha"] button');
+  if (b) b.click();
+  var p = document.querySelector('.audio-captcha-play-button') ||
+          document.querySelector('button[title*="Listen"]');
+  if (!p) return false;
+  p.click();
+  return true;
+})()`;
+const audioUrlExpr = `(function () {
+  var a = document.querySelector('audio');
+  if (a && a.src) return a.src;
+  var s = document.querySelector('audio source');
+  if (s && s.src) return s.src;
+  var h = document.body ? document.body.innerHTML : '';
+  var m = h.match(/https?:\\/\\/[^"'\\s]+\\.wav[^"'\\s]*/);
+  return m ? m[0] : null;
+})()`;
+const digitWords = {
+  zero:'0', oh:'0', o:'0', one:'1', won:'1', two:'2', to:'2', too:'2',
+  three:'3', tree:'3', four:'4', for:'4', fore:'4', five:'5', fife:'5',
+  six:'6', sex:'6', seven:'7', eight:'8', ate:'8', nine:'9', niner:'9'
+};
+function digitsOf(text) {
+  const words = String(text || '').toLowerCase()
+    .replace('please type the numbers you hear', '')
+    .replace('type the number you hear', '').replace('you hear', '').split(/\s+/);
+  let out = '';
+  for (const w of words) {
+    if (digitWords[w]) out += digitWords[w];
+    else for (const ch of w) if (ch >= '0' && ch <= '9') out += ch;
+  }
+  return out.slice(0, 6);
+}
+
+await page.goto(target);
+let ddCookie = "";
+for (let i = 0; i < 40; i++) {
+  try { ddCookie = await page.evaluate("document.cookie"); } catch {}
+  if (ddCookie && ddCookie.indexOf("datadome=") >= 0) break;
+  await page.wait(250);
+}
+let result = await page.evaluate(loginExpr);
+console.log("player_id_login first", result.status, result.xdd || "");
+if (result.status === 200) return "resolved";
+if (result.status !== 403) throw new Error("unexpected player_id_login status " + result.status);
+
+let frame = -1;
+for (let round = 0; round < 25 && frame < 0; round++) {
+  for (let f = 1; f <= 20; f++) {
+    try {
+      const has = await page.evaluate({
+        expression: "!!document.querySelector('#captcha__audio__button, audio, .sliderContainer, .audio-captcha-inputs')",
+        frame: f
+      });
+      if (has) { frame = f; break; }
+    } catch (e) {}
+  }
+  if (frame < 0) await page.wait(300);
+}
+if (frame < 0) throw new Error("challenge frame not found");
+
+let solved = false;
+let lastTranscript = "";
+let lastDigits = "";
+for (let attempt = 0; attempt < 4 && !solved; attempt++) {
+  const clicked = await page.evaluate({ expression: audioButtonExpr, frame: frame });
+  if (!clicked) throw new Error("audio button not found");
+  let audio = "";
+  for (let i = 0; i < 40; i++) {
+    await page.wait(200);
+    audio = await page.evaluate({ expression: audioUrlExpr, frame: frame });
+    if (audio) break;
+  }
+  if (!audio) throw new Error("audio URL not found");
+  console.log("audio", audio.slice(0, 80) + "...");
+  const transcript = await page.transcribe({ url: audio });
+  console.log("transcript", transcript);
+  let digits = digitsOf(transcript);
+  lastTranscript = transcript;
+  lastDigits = digits;
+  if (digits.length < 6) {
+    console.log("short transcript, reloading challenge");
+    await page.evaluate({
+      expression: `(function(){var b=document.querySelector('#captcha__reload__button, [class*="reload"], button[aria-label*="reload"]'); if(b) b.click(); return !!b;})()`,
+      frame: frame
+    });
+    await page.wait(900);
+    continue;
+  }
+  console.log("digits", digits);
+  const inputCount = await page.evaluate({
+    expression: `document.querySelectorAll('.audio-captcha-inputs, input[maxlength="1"][inputmode="numeric"], .audio-captcha-inputs, input[maxlength="1"], .captcha-audio input').length`,
+    frame: frame
+  });
+  console.log("inputCount", inputCount);
+  for (let i = 0; i < digits.length; i++) {
+    await page.evaluate({
+      expression: `(function(){var inputs=document.querySelectorAll('.audio-captcha-inputs, input[maxlength="1"][inputmode="numeric"], .captcha-audio input, input[maxlength="1"]'); var el=inputs[${i}]; if(!el) return false; el.focus(); el.value=${JSON.stringify(digits[i])}; el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true})); return true;})()`,
+      frame: frame
+    });
+    await page.wait(150);
+  }
+  const submitted = await page.evaluate({
+    expression: `(function(){var b=document.querySelector('.audio-captcha-submit-button')||document.querySelector('button[type="submit"]')||document.querySelector('[class*="audio"] button'); if(!b) return false; b.click(); return true;})()`,
+    frame: frame
+  });
+  if (!submitted) throw new Error("audio submit not found");
+  await page.wait(1800);
+  solved = true;
+}
+if (!solved) throw new Error("challenge not solved");
+
+result = await page.evaluate(loginExpr);
+console.log("player_id_login retry", result.status, result.xdd || "");
+if (result.status !== 200) {
+  throw new Error("player_id_login retry status " + result.status + " (transcript=" + lastTranscript + ", digits=" + lastDigits + ")");
+}
+return "resolved";
+"#;
+
+pub fn resolve_transcribe(args: std.json.Value) -> ToolResult
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock }
+{
+    let url = j_str(args, "url")
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return ToolResult { text: "Invalid audio URL", failed: true }
+    }
+    let key = std.sys.Env.var("BLOOD_RESOLVE_GOOGLE_KEY") ?? ""
+    if key == "" {
+        return ToolResult { text: "Set BLOOD_RESOLVE_GOOGLE_KEY for speech recognition", failed: true }
+    }
+    let curl = std.sys.which("curl", .BinaryOnly) ?? ""
+    let flac_bin = std.sys.which("flac", .BinaryOnly) ?? ""
+    if curl == "" || flac_bin == "" {
+        return ToolResult { text: "resolve requires curl and flac on PATH", failed: true }
+    }
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let dir = "$tmp/blood-resolve-${std.sys.Process.pid()}-${std.perf.now_ns()}"
+    std.sys.Fs.make_dir_all(dir) catch {
+        _ => return ToolResult { text: "Could not create temporary directory", failed: true }
+    }
+    defer { std.sys.Fs.remove_tree(dir) catch { _ => () } }
+    let wav = "$dir/audio.wav"
+    let flac_file = "$dir/audio.flac"
+
+    let get_cmd = std.sys.command(curl)
+    std.sys.arg(mut get_cmd, "-fsSL")
+    std.sys.arg(mut get_cmd, "--max-time")
+    std.sys.arg(mut get_cmd, "30")
+    std.sys.arg(mut get_cmd, "-o")
+    std.sys.arg(mut get_cmd, wav)
+    std.sys.arg(mut get_cmd, url)
+    std.sys.timeout(mut get_cmd, 35_000_000_000)
+    let out = std.sys.Process.run_status(get_cmd) ?? return ToolResult { text: "curl spawn failed", failed: true }
+    if !(out.status is .Code { code: 0 }) || out.timed_out {
+        return ToolResult { text: "audio download failed", failed: true }
+    }
+
+    let bytes = std.sys.Fs.read(wav) ?? return ToolResult { text: "could not read audio", failed: true }
+    let rate: u64 = 8000
+    if bytes.len() >= 44 {
+        let r = bytes[24].to_u64()
+            | (bytes[25].to_u64() << 8)
+            | (bytes[26].to_u64() << 16)
+            | (bytes[27].to_u64() << 24)
+        if r >= 4000 && r <= 96000 { rate = r }
+    }
+
+    let enc = std.sys.command(flac_bin)
+    std.sys.arg(mut enc, "-f")
+    std.sys.arg(mut enc, "-s")
+    std.sys.arg(mut enc, "-o")
+    std.sys.arg(mut enc, flac_file)
+    std.sys.arg(mut enc, wav)
+    std.sys.timeout(mut enc, 30_000_000_000)
+    let enc_out = std.sys.Process.run_status(enc) ?? return ToolResult { text: "flac spawn failed", failed: true }
+    if !(enc_out.status is .Code { code: 0 }) || enc_out.timed_out {
+        return ToolResult { text: "flac conversion failed", failed: true }
+    }
+
+    let endpoint = "https://www.google.com/speech-api/v2/recognize?client=chromium&lang=en-US&key=$key&pFilter=0"
+    let post_cmd = std.sys.command(curl)
+    std.sys.arg(mut post_cmd, "-fsS")
+    std.sys.arg(mut post_cmd, "--max-time")
+    std.sys.arg(mut post_cmd, "30")
+    std.sys.arg(mut post_cmd, "-X")
+    std.sys.arg(mut post_cmd, "POST")
+    std.sys.arg(mut post_cmd, "-H")
+    std.sys.arg(mut post_cmd, "Content-Type: audio/x-flac; rate=$rate")
+    std.sys.arg(mut post_cmd, "--data-binary")
+    std.sys.arg(mut post_cmd, "@$flac_file")
+    std.sys.arg(mut post_cmd, endpoint)
+    std.sys.timeout(mut post_cmd, 35_000_000_000)
+    let post_out = std.sys.Process.run_status(post_cmd) ?? return ToolResult { text: "speech request failed", failed: true }
+    if !(post_out.status is .Code { code: 0 }) || post_out.timed_out {
+        return ToolResult { text: "speech request failed", failed: true }
+    }
+
+    let transcript = ""
+    for line in post_out.stdout.split("\n") {
+        if line.trim() == "" { continue }
+        let v = std.json.Value.parse(line) ?? continue
+        let results = j_at(v, "result")
+        if results.len() > 0 {
+            if results.at_view(0) is .Some(first) {
+                let alts = j_at(first, "alternative")
+                if alts.at_view(0) is .Some(best) {
+                    let text = j_str(best, "transcript")
+                    if text != "" { transcript = text; break }
+                }
+            }
+        }
+    }
+    if transcript == "" {
+        return ToolResult { text: "speech recognition returned no transcript", failed: true }
+    }
+    ToolResult { text: transcript }
+}
+
+priv fn resolve_arg(args: Vec<str>, name: str) -> str {
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == name && i < args.len() { return args[i].clone() }
+        if a.starts_with("$name=") { return base.own(a[name.len()+1..]) }
+    }
+    ""
+}
+
+pub fn resolve_command(args: Vec<str>) -> u8
+    needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process }
+    fails { ApiError, std.sys.IoError }
+{
+    if args.contains("--help") || args.contains("-h") {
+        std.sys.Stdio.write_out(RESOLVE_HELP)?
+        return 0
+    }
+    let url = "https://shop.garena.my/?app=100067"
+    let out_path = ""
+    let player_id = "1609704211"
+    let app_id: u64 = 100067
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a is "--out" || a is "--player-id" || a is "--app-id" {
+            if i >= args.len() { fail bad("$a needs a value") }
+            let v = args[i].clone()
+            i += 1
+            if a == "--out" { out_path = v }
+            else if a == "--player-id" { player_id = v }
+            else { app_id = std.num.parse_u64(v) ?? fail bad("invalid --app-id") }
+        } else if a.starts_with("--out=") {
+            out_path = base.own(a[6..])
+        } else if a.starts_with("--player-id=") {
+            player_id = base.own(a[12..])
+        } else if a.starts_with("--app-id=") {
+            app_id = std.num.parse_u64(a[9..]) ?? fail bad("invalid --app-id")
+        } else if !a.starts_with("-") {
+            url = a
+        } else {
+            fail bad("Unknown resolve option ${tool_short(a,60)}. See --help.")
+        }
+    }
+    if out_path == "" { fail bad("resolve needs --out FILE") }
+
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let cfg = CdpConfig { tool_policy: ToolPolicy { enabled: true }, page: CdpPageConfig {} }
+    let f = Front { cfg: move cfg, poller: std.sys.Poll.open()?, port: 0, browser_id: uuid(), by_sid: Map.new(), env: [], scratch: std.bytes.Bytes.zeroed(262144) }
+    defer {
+        for t in 0..f.targets.len() { stop_page(mut f, t) }
+        for k in 0..f.dead.len() {
+            let pid = f.dead[k]
+            let st = std.sys.SpawnStatus { value: 0 }
+            let _ = std.sys.ProcSys.wait(pid, mut st, 0) ?? 0
+        }
+        std.sys.Poll.close(mut f.poller) ?? ()
+    }
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut f.poller, fd, std.sys.Token { raw: TAG_SIGNAL }, std.sys.Interest.of(.Readable))?
+    }
+    f.sessions.push(Sess { live: false, sid: "", kind: .Browser, peer: std.u64.MAX })
+    let browser = tool_browser(mut f) ?? fail bad("Could not start browser")
+    let a = Agent { browser, opts: AgentOptions { no_llm: true } }
+    let source = "const target = ${q(url)};\nconst playerId = ${q(player_id)};\nconst appId = $app_id;\n$RESOLVE_JS"
+    let answer = script_run_local(mut f, mut a, signals, source, false)?
+    if answer != "resolved" {
+        fail bad("resolve failed: ${tool_short(answer,300)}")
+    }
+    if answer != "" { std.sys.Stdio.write_out("$answer\n")? }
+
+    let ctx = a.browser.context.clone()
+    let cookies = ""
+    for c in 0..f.contexts.len() {
+        if f.contexts[c].id == ctx {
+            cookies = f.contexts[c].cookies.clone()
+            break
+        }
+    }
+    if cookies == "" || cookies == "[]" {
+        fail bad("resolve produced no cookies")
+    }
+    std.sys.Fs.write_atomic(out_path, cookies)?
+    let jar_path = std.sys.Env.var("BLOOD_RESOLVE_JAR") ?? ""
+    if jar_path != "" {
+        let cv = std.json.Value.parse(cookies) ?? fail bad("resolve produced invalid cookie json")
+        let pairs: Vec<str> = []
+        for i in 0..cv.len() {
+            if cv.at_view(i) is .Some(x) {
+                let name = j_str(x, "name")
+                if name != "" && name != "session_key" {
+                    pairs.push("$name=${j_str(x, "value")}")
+                }
+            }
+        }
+        if pairs.len() == 0 { fail bad("resolve produced no reusable cookies") }
+        std.sys.Fs.write_atomic(jar_path, std.text.join(pairs, "; "))?
+        std.sys.Stdio.write_out("resolve warm jar written to $jar_path\n")?
+    }
+    std.sys.Stdio.write_out("resolve cookies written to $out_path\n")?
+    0
+}

@@ -1,0 +1,273 @@
+/// Garena IGN/session endpoints for the Blood Browser HTTP service.
+/// The old standalone garena agent is replaced by these routes.
+namespace app
+
+@derive(Show)
+pub struct GarenaRun {
+    status: u16
+    body: str
+    cookies: str
+    error: str
+}
+
+priv const GARENA_JS: str = r#"
+const target = "https://shop.garena.my/?app=100067";
+const loginExpr = `(async () => {
+  try {
+    const r = await fetch('/api/auth/player_id_login', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login_id: ${JSON.stringify(playerId)}, app_id: ${appId} })
+    });
+    const body = await r.text();
+    return { status: r.status, xdd: r.headers.get('x-dd-b') || '', body };
+  } catch (e) {
+    return { status: 0, xdd: '', body: '', error: String(e) };
+  }
+})()`;
+await page.goto(target);
+if (seed) {
+  for (const pair of seed.split("; ")) {
+    if (!pair || pair.indexOf("=") < 0) continue;
+    try { await page.evaluate("document.cookie = " + JSON.stringify(pair + "; Domain=.garena.my; Path=/; Secure; SameSite=Lax")); } catch {}
+  }
+}
+let ddCookie = "";
+for (let i = 0; i < 40; i++) {
+  try { ddCookie = await page.evaluate("document.cookie"); } catch {}
+  if (ddCookie && ddCookie.indexOf("datadome=") >= 0) break;
+  await page.wait(250);
+}
+const result = await page.evaluate(loginExpr);
+console.log("player_id_login", result.status, result.xdd || "");
+let jar = "";
+try {
+  jar = document.cookie.split("; ").filter(p => p && !p.startsWith("session_key=")).join("; ");
+} catch {}
+return JSON.stringify({ status: result.status, body: result.body || "", xdd: result.xdd || "", error: result.error || "", jar });
+"#;
+
+priv fn garena_login(app_id: u64, player_id: str) -> GarenaRun
+    needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process }
+    fails { ApiError, std.sys.IoError }
+{
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let cfg = CdpConfig { tool_policy: ToolPolicy { enabled: true }, page: CdpPageConfig {} }
+    let f = Front { cfg: move cfg, poller: std.sys.Poll.open()?, port: 0, browser_id: uuid(), by_sid: Map.new(), env: [], scratch: std.bytes.Bytes.zeroed(262144) }
+    defer {
+        for t in 0..f.targets.len() { stop_page(mut f, t) }
+        for k in 0..f.dead.len() {
+            let pid = f.dead[k]
+            let st = std.sys.SpawnStatus { value: 0 }
+            let _ = std.sys.ProcSys.wait(pid, mut st, 0) ?? 0
+        }
+        std.sys.Poll.close(mut f.poller) ?? ()
+    }
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut f.poller, fd, std.sys.Token { raw: TAG_SIGNAL }, std.sys.Interest.of(.Readable))?
+    }
+    f.sessions.push(Sess { live: false, sid: "", kind: .Browser, peer: std.u64.MAX })
+    let browser = tool_browser(mut f) ?? fail bad("Could not start browser")
+    let a = Agent { browser, opts: AgentOptions { no_llm: true } }
+    let cookie_path = std.sys.Env.var("BLOOD_GARENA_COOKIE") ?? "/tmp/blood-garena-datadome"
+    let seed = (std.sys.Fs.read_text(cookie_path) ?? "").trim()
+    let source = "const playerId = ${q(player_id)};\nconst appId = $app_id;\nconst seed = ${q(seed)};\n$GARENA_JS"
+    let answer: Option<str> = try script_run_local(mut f, mut a, signals, source, false)
+    let text = answer ?? ""
+    let ctx = a.browser.context.clone()
+    let cookies = ""
+    for c in 0..f.contexts.len() {
+        if f.contexts[c].id == ctx { cookies = f.contexts[c].cookies.clone(); break }
+    }
+    if text == "" {
+        return GarenaRun { status: 0, body: "", cookies: cookies, error: "browser script failed" }
+    }
+    let v = std.json.Value.parse(text) ?? return GarenaRun { status: 0, body: "", cookies: cookies, error: "invalid script result" }
+    let jar = j_str(v, "jar")
+    if jar != "" {
+        let _ = std.sys.Fs.write_atomic(cookie_path, jar)?
+    }
+    return GarenaRun {
+        status: j_num(v, "status", 0.0).to_u16(),
+        body: j_str(v, "body"),
+        cookies: cookies,
+        error: j_str(v, "error")
+    }
+}
+
+pub fn garena_warmup()
+    needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process }
+{
+    if std.sys.Env.var("BLOOD_GARENA_WARMUP") is .Some("0") { return }
+    let player = std.sys.Env.var("BLOOD_GARENA_WARM_ID") ?? "1609704211"
+    let r: Option<GarenaRun> = try garena_login(100067, player)
+    let ok = if r is .Some(run) { run.status == 200 } else { false }
+    std.sys.Stdio.eprintln("{\"event\":\"garena_warmup\",\"ok\":${garena_bool(ok)}}")
+}
+
+priv fn garena_cookie_path() -> str needs { std.sys.Env } {
+    std.sys.Env.var("BLOOD_GARENA_COOKIE") ?? "/tmp/blood-garena-datadome"
+}
+
+priv fn garena_breaker_path() -> str needs { std.sys.Env } {
+    std.sys.Env.var("BLOOD_GARENA_BREAKER") ?? "/tmp/blood-garena-breaker"
+}
+
+priv fn garena_cache_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("BLOOD_GARENA_CACHE_DIR") ?? "/tmp/blood-garena-cache"
+}
+
+priv fn garena_breaker_open() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let p = garena_breaker_path()
+    let text = std.sys.Fs.read_text(p) ?? return false
+    let since = std.num.parse_u64(text.trim()) ?? 0
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    if since == 0 || now < since || now - since > 180 { return false }
+    true
+}
+
+priv fn garena_open_breaker() needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let _ = try std.sys.Fs.write_atomic(garena_breaker_path(), "$now")
+}
+
+priv fn garena_close_breaker() needs { std.sys.Fs, std.sys.Env } {
+    let _ = try std.sys.Fs.remove(garena_breaker_path())
+}
+
+priv fn garena_launch_warmup() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let jar = garena_cookie_path()
+    let breaker = garena_breaker_path()
+    let script = "BLOOD_RESOLVE_JAR=\"${jar}\" /usr/local/bin/blood-browser resolve --out /var/lib/blood-garena/warm-cookies.json >>/tmp/blood-garena-warm.log 2>&1 && rm -f \"${breaker}\""
+    let sh = std.sys.command("/bin/sh")
+    std.sys.arg(mut sh, "-c")
+    std.sys.arg(mut sh, "nohup sh -c ${q(script)} >/dev/null 2>&1 &")
+    let _: Option<std.sys.Output> = try std.sys.Process.run_status(sh)
+}
+
+priv fn garena_cache_key(app_id: u64, login_id: str) -> str needs { std.sys.Env } {
+    let dir = garena_cache_dir()
+    let safe = std.enc.base64_str(login_id, .Standard).replace("/", "_").replace("+", "-").replace("=", "")
+    "$dir/${app_id}_$safe.json"
+}
+
+priv fn garena_cache_get(app_id: u64, login_id: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let path = garena_cache_key(app_id, login_id)
+    let text = std.sys.Fs.read_text(path) ?? return .None
+    let nl = text.find("\n") ?? return .None
+    let ts = std.num.parse_u64(base.own(text[..nl])) ?? return .None
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    if ts == 0 || now < ts || now - ts > 1800 { return .None }
+    let body = base.own(text[nl + 1..])
+    if body == "" { return .None }
+    .Some(body.replace("\"cached\":false", "\"cached\":true"))
+}
+
+priv fn garena_cache_put(app_id: u64, login_id: str, body: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let dir = garena_cache_dir()
+    if !(std.sys.Fs.exists(dir) ?? false) { let _ = try std.sys.Fs.create_dir_mode(dir, 448) }
+    let now = (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let _ = try std.sys.Fs.write_atomic(garena_cache_key(app_id, login_id), "$now\n$body")
+}
+
+priv fn garena_token_ok(head: ReqHead) -> bool needs { std.sys.Env } {
+    let expected = std.sys.Env.var("GARENA_AGENT_TOKEN") ?? std.sys.Env.var("AGENT_TOKEN") ?? ""
+    if expected == "" { return true }
+    if head.x_agent_token == expected { return true }
+    let a = head.authorization
+    if a.len() > 7 && a.starts_with("Bearer ") && base.own(a[7..]) == expected { return true }
+    false
+}
+
+priv fn garena_body_json(body: [u8]) -> Option<std.json.Value> {
+    let text = std.text.from_utf8_slice(body) ?? return .None
+    if text.trim() == "" { return .None }
+    .Some(std.json.Value.parse(text) ?? return .None)
+}
+
+priv fn garena_parse_resp(r: GarenaRun) -> (bool, str, str, str, str) {
+    if r.status != 200 {
+        let err = if r.error != "" { r.error.clone() } else { "http_status=$r.status" }
+        return (false, "", "", "", err)
+    }
+    let v = std.json.Value.parse(r.body) ?? return (false, "", "", "", "invalid_json")
+    let nick = j_str(v, "nickname")
+    let reg = j_str(v, "region")
+    let open_id = j_str(v, "open_id")
+    let err = j_str(v, "error")
+    let ok = j_has(v, "nickname") && nick != "" && !j_has(v, "error")
+    return (ok, nick, reg, open_id, err)
+}
+
+priv fn garena_json_str_or_null(s: str) -> str {
+    if s == "" { "null" } else { q(s) }
+}
+
+priv fn garena_bool(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+pub fn garena_handle(head: ReqHead, body: [u8]) -> (u16, str)
+    needs { std.sys.Host, std.tasks.Tasks, Sys, std.os.Libc, std.sys.ProcSys, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
+{
+    if !garena_token_ok(head) {
+        return (401, "{\"ok\":false,\"error\":\"unauthorized\"}")
+    }
+    if head.path is "/ign/lookup" | "/ign_lookup" {
+        if head.method != "POST" { return (405, "{\"ok\":false,\"error\":\"method\"}") }
+        let v = garena_body_json(body) ?? return (400, "{\"ok\":false,\"error\":\"invalid_json\"}")
+        let app_id = j_num(v, "app_id", 100067.0).to_u64()
+        let login_id = j_str(v, "login_id")
+        if login_id == "" { return (400, "{\"ok\":false,\"error\":\"missing_login_id\"}") }
+        if garena_cache_get(app_id, login_id) is .Some(cached) {
+            return (200, cached)
+        }
+        if garena_breaker_open() {
+            return (200, "{\"ok\":false,\"nickname\":null,\"region\":null,\"open_id\":null,\"error\":\"breaker_open\",\"source\":\"dummy\",\"cached\":false,\"elapsed_ms\":0}")
+        }
+        let t0 = std.perf.now_ns()
+        let run: Option<GarenaRun> = try garena_login(app_id, login_id)
+        let r = run ?? GarenaRun { status: 0, body: "", cookies: "", error: "lookup failed" }
+        if r.status == 403 {
+            garena_open_breaker()
+            garena_launch_warmup()
+            return (200, "{\"ok\":false,\"nickname\":null,\"region\":null,\"open_id\":null,\"error\":\"breaker_open\",\"source\":\"dummy\",\"cached\":false,\"elapsed_ms\":0}")
+        }
+        if r.status == 200 { garena_close_breaker() }
+        let (ok, nick, reg, open_id, err) = garena_parse_resp(r)
+        let ms = (std.perf.now_ns() - t0) / 1_000_000
+        let out = "{\"ok\":${garena_bool(ok)},\"nickname\":${garena_json_str_or_null(nick)},\"region\":${garena_json_str_or_null(reg)},\"open_id\":${garena_json_str_or_null(open_id)},\"error\":${garena_json_str_or_null(err)},\"source\":\"blood\",\"cached\":false,\"elapsed_ms\":$ms}"
+        if ok { garena_cache_put(app_id, login_id, out) }
+        return (200, out)
+    }
+    if head.path == "/shop/session" {
+        if head.method != "POST" { return (405, "{\"ok\":false,\"error\":\"method\"}") }
+        let v = garena_body_json(body) ?? return (400, "{\"ok\":false,\"error\":\"invalid_json\"}")
+        let app_id = j_num(v, "app_id", 100067.0).to_u64()
+        let player_id = j_str(v, "player_id")
+        if player_id == "" { return (400, "{\"ok\":false,\"error\":\"missing_player_id\"}") }
+        if garena_breaker_open() {
+            return (200, "{\"ok\":false,\"nickname\":null,\"region\":null,\"open_id\":null,\"error\":\"breaker_open\",\"cookies\":[],\"elapsed_ms\":0}")
+        }
+        let t0 = std.perf.now_ns()
+        let run: Option<GarenaRun> = try garena_login(app_id, player_id)
+        let r = run ?? GarenaRun { status: 0, body: "", cookies: "", error: "shop session failed" }
+        if r.status == 403 {
+            garena_open_breaker()
+            garena_launch_warmup()
+            return (200, "{\"ok\":false,\"nickname\":null,\"region\":null,\"open_id\":null,\"error\":\"breaker_open\",\"cookies\":[],\"elapsed_ms\":0}")
+        }
+        if r.status == 200 { garena_close_breaker() }
+        let (ok0, nick, reg, open_id, err0) = garena_parse_resp(r)
+        let cookies = if r.cookies == "" { "[]" } else { r.cookies.clone() }
+        let has_sk = cookies.contains("session_key")
+        let ok = ok0 && open_id != "" && has_sk
+        let err = if ok { "" } else if err0 != "" { err0 } else if !has_sk { "invalid_session_key" } else { "missing open_id" }
+        let ms = (std.perf.now_ns() - t0) / 1_000_000
+        let out = "{\"ok\":${garena_bool(ok)},\"nickname\":${garena_json_str_or_null(nick)},\"region\":${garena_json_str_or_null(reg)},\"open_id\":${garena_json_str_or_null(open_id)},\"error\":${garena_json_str_or_null(err)},\"cookies\":$cookies,\"elapsed_ms\":$ms}"
+        return (200, out)
+    }
+    return (404, "{\"ok\":false,\"error\":\"not_found\"}")
+}

@@ -7,10 +7,11 @@ COPY install.sh workspace.blood package.lock ./
 COPY pkg/ ./pkg/
 COPY tests/ ./tests/
 COPY bench/js/ ./bench/js/
+COPY bench/memory/ ./bench/memory/
 RUN ./install.sh build --prefix /opt
 
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates fonts-dejavu-core fonts-liberation \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates fonts-liberation curl flac \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/bin/blood-browser /usr/local/bin/
 USER 65534:65534
