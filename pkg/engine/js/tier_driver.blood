@@ -101,7 +101,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
     init_tier(mut rt)
     let owner = rt.tier[0][32] == 0
     if owner {
-        if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode(mut rt,entry,false)? }
+        if std.mem.size_of<Frame>() != 56 || !publish_stubs(mut rt.tier) { return dispatch_mode<u32>(mut rt,entry)? }
         rt.tier[0][28] = rt.realm.to_u64()
     }
     defer { if owner && rt.tier[0][27] == 0 { release_tier(mut rt) } }
@@ -127,7 +127,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let v = js.EMPTY
         if ptr == 0 {
             rt.tier[0][25] += 1
-            v = dispatch_mode(mut rt,entry,true)?
+            v = dispatch_mode<u8>(mut rt,entry)?
         } else {
             // Reserve up to four spare records. None is a root until
             // committed. No GC or callbacks during the indirect borrow.
@@ -166,7 +166,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-            v = dispatch_mode(mut rt,entry,true)?
+            v = dispatch_mode<u8>(mut rt,entry)?
         }
         if !v.is_empty() {
             return v

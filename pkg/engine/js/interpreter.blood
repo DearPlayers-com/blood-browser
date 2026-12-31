@@ -328,17 +328,19 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage {
         return tier_dispatch(mut rt,entry)?
     }
-    dispatch_mode(mut rt,entry,false)?
+    dispatch_mode<u32>(mut rt,entry)?
 }
 
-/// Use the same arms for one-instruction resume and continuous execution.
-@inline(always)
+/// Distinct machine entries, one source for every opcode. A runtime
+/// flag survived even @inline(always) in the linked browser.
+@inline(never)
 @overflow(wrap)
-priv fn dispatch_mode(mut rt: Runtime, entry: u64, step:bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
     let pc = frame.pc
+    let step = std.mem.same_type<T,u8>()
     let first = true
     loop {
         if step {
