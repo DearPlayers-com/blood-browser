@@ -48,11 +48,11 @@ priv fn sloppy_caller(rt: Runtime, f: Value) -> Option<Value> {
     let info = rt.funcs[rt.hidden(f, 0).ix()]
     let ast = rt.units[info.unit].tree.funcs[info.index]
     if info.strict || ast.is_generator || ast.is_async || !(ast.kind is .Normal) { return .None }
-    let i = rt.frames.len()
+    let i = rt.frame_depth
     while i > 1 {
         i -= 1
-        if rt.stack[rt.frames[i].base + 3] == f {
-            let frame = rt.frames[i - 1]
+        if rt.stack[rt.frame_slots[i].base + 3] == f {
+            let frame = rt.frame_slots[i - 1]
             let caller = rt.funcs[frame.func]
             if caller.index == 0 || caller.strict { break }
             return .Some(rt.stack[frame.base + 3])

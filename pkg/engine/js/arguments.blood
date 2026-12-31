@@ -63,10 +63,10 @@ priv fn sloppy_arguments(mut rt: Runtime, f: Value) -> Option<Value> {
     if info.index == 0 || info.strict || rt.units[info.unit].realm != rt.realm { return .None }
     let ast = rt.units[info.unit].tree.funcs[info.index]
     if ast.is_generator || ast.is_async || !(ast.kind is .Normal) { return .None }
-    let i = rt.frames.len()
+    let i = rt.frame_depth
     while i > 0 {
         i -= 1
-        let frame = rt.frames[i]
+        let frame = rt.frame_slots[i]
         if rt.stack[frame.base + 3] != f { continue }
         let obj = rt.new_object_with(rt.proto(P_OBJECT), CLASS_PLAIN_ARGUMENTS, 0)
         rt.define_flags(obj, js.sym.LENGTH, Value.uint(frame.argc.to_u64()), HIDDEN)

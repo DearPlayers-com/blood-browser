@@ -138,7 +138,7 @@ priv fn value_text(mut rt: Runtime, v: Value) -> str {
 priv fn callee_text(mut rt: Runtime, made: bool) -> str {
     let none = "(intermediate value)"
     if rt.frames.is_empty() { return none }
-    let frame = rt.frames[rt.frames.len() - 1]
+    let frame = rt.frame_slots[rt.frame_depth - 1]
     let info = rt.funcs[frame.func]
     let pos = stack_position(rt, frame, info).to_u64()
     let b: [u8] = rt.units[info.unit].tree.text()
@@ -192,7 +192,7 @@ priv fn stack_location(mut u: Unit, pos: u32) -> str {
 /// user-overridable Error.stack or the document's URL.
 pub fn Runtime.caller_location(mut rt: Runtime) -> Option<(str, u32, u32)> {
     if rt.frames.is_empty() { return .None }
-    let frame = rt.frames[rt.frames.len()-1]
+    let frame = rt.frame_slots[rt.frame_depth-1]
     let info = rt.funcs[frame.func]
     let pos = stack_position(rt, frame, info)
     .Some(source_location(mut rt.units[info.unit], pos))
@@ -340,7 +340,7 @@ pub fn Runtime.error_summary(mut rt: Runtime, e: Value) -> str {
 /// Who called `eval`, for the places in the code it runs.
 priv fn eval_origin(mut rt: Runtime) -> str {
     if rt.frames.is_empty() { return "" }
-    let frame = rt.frames[rt.frames.len() - 1]
+    let frame = rt.frame_slots[rt.frame_depth - 1]
     let info = rt.funcs[frame.func]
     let func = rt.stack[frame.base + 3]
     let label = if rt.class_of(func) == CLASS_FUNCTION { rt.hidden(func, 4) } else { UNDEFINED }
@@ -381,9 +381,9 @@ priv fn stack_text(mut rt: Runtime, e: Value, skip: Value) -> Value {
     let limit = stack_data(mut rt, rt.proto(F_STACK_ERROR), key)
     let left = if limit.is_number() { std.num.min(limit.as_num().to_u32(), 256) } else { 10 }
     let skipping = rt.is_callable(skip)
-    for i in 0..rt.frames.len() {
+    for i in 0..rt.frame_depth {
         if left == 0 || text.len() > 1048576 { break }
-        let frame = rt.frames[rt.frames.len() - 1 - i]
+        let frame = rt.frame_slots[rt.frame_depth - 1 - i]
         let func = rt.stack[frame.base + 3]
         if skipping {
             if func == skip { skipping = false }

@@ -37,6 +37,6 @@ priv fn forward_call(mut rt: Runtime, method: Value, at: u32, argc: u32, dst: u3
     push_frame(mut rt,top,args.len().to_u32(),UNDEFINED,dst)?
     // Ordinary returns and tail forwarding both restore the space below
     // the private argument window. Exceptions unwind to the caller's top.
-    rt.frames[rt.frames.len()-1].window = top
+    rt.frame_slots[rt.frame_depth-1].window = top
     true
 }

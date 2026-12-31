@@ -159,11 +159,11 @@ priv fn finish_generator(mut rt: Runtime, g: Value) {
 }
 
 priv fn resume_frame(mut rt: Runtime, g: Value, mode: Value, input: Value) -> Value fails { Throw } {
-    let depth = rt.frames.len()
+    let depth = rt.frame_depth
     let handler = rt.handlers.len()
     let base = rt.top
     defer {
-        rt.frames.truncate(depth)
+        rt.leave_frames(depth)
         rt.handlers.truncate(handler)
         rt.top = base
     }
@@ -200,7 +200,7 @@ priv fn resume_frame(mut rt: Runtime, g: Value, mode: Value, input: Value) -> Va
         rt.stack[base + rt.hidden(g, G_MODE).ix()] = mode
     }
     record_hit(mut rt, func)
-    rt.frames.push(Frame {
+    rt.enter_frame(Frame {
         pc: rt.hidden(g, G_PC).ix(), base, func, dst: 0, args: base, argc: 0, handler: handler.to_u32()
         flags: FRAME_RESUMED, realm: rt.realm, new_target: g, first_site: rt.funcs[func].first_site
     })
