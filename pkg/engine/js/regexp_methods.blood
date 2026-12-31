@@ -94,6 +94,17 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
         if !fast_rep.is_empty() { return fast_rep }
     }
     if global { rt.set(o, js.sym.LAST_INDEX, Value.int(0))? }
+    if global && (id == 10 || rt.is_callable(replacement)) && ordinary_exec(rt, o) && rx_can_inline(rt) {
+        let slot = rx_cached_slot(rt, o)
+        if slot != RX_KEPT {
+            let c = rt.chars(text)
+            let r: view js.regexp.Regex = rt.regexp_cache.programs[slot].program
+            // Flags may be overridden: the actual matcher must advance too.
+            if !c.wide && r.linear && r.flags.global && (id == 10 || r.group_count == 0) {
+                return rx_collect(mut rt, slot, o, text, replacement, id == 10)?
+            }
+        }
+    }
     let results: Vec<Value> = []
     loop {
         rx_poll(mut rt, results.len())?
@@ -107,6 +118,60 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
     }
     if id == 13 { return rx_replace(mut rt, text, results, replacement)? }
     if results.is_empty() { NULL } else { rt.new_array(results) }
+}
+
+/// The omitted intrinsic exec would take a three-value native frame.
+priv fn rx_can_inline(rt: Runtime) -> bool {
+    rt.depth < rt.max_depth && (!rt.recursion_guard || rt.depth < rt.native_limit)
+        && rt.top.to_u64() + 3 <= rt.max_stack
+}
+
+/// The intrinsic produces fresh private arrays. Global match only needs
+/// their first item. Capture-free callbacks need only offsets, but must
+/// not run until all matches (including the final miss) are complete.
+priv fn rx_collect(mut rt: Runtime, slot: u64, o: Value, text: Value, rep: Value, matching: bool) -> Value fails { Throw } {
+    let c = rt.chars(text)
+    let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
+    let groups = rt.regexp_cache.programs[slot].program.group_count
+    let owner = rt.hidden(o, 3)
+    let items: Vec<Value> = []
+    let spans: Vec<u32> = []
+    let caps: [i64; 20] = [-1; 20]
+    let start: u64 = 0
+    let count: u64 = 0
+    let last = rt.slot_at(o.ix(), rt.shape_of(o.ix()), rt.prop_at(rt.shape_of(o.ix()), 0).slot)
+    loop {
+        rx_poll(mut rt, count)?
+        if (count & 255) != 0 { rt.poll()? }
+        if !rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), start, sticky, mut caps) { break }
+        rx_statics_lazy(mut rt, groups, text, caps, owner)
+        let a = caps[0].to_u32()
+        let b = caps[1].to_u32()
+        if matching { items.push(rt.substring(text, a, b)) }
+        else { spans.push(a); spans.push(b) }
+        start = b.to_u64()
+        if a == b { start += 1 }
+        rt.set_val(last, Value.uint(start))
+        count += 1
+    }
+    rt.set_val(last, Value.int(0))
+    if matching { return if items.is_empty() { NULL } else { rt.new_array(items) } }
+    if spans.is_empty() { return text }
+    let buf = StrBuf.new()
+    let from: u32 = 0
+    for i in 0..count {
+        let pos = spans[i * 2]
+        let end = spans[i * 2 + 1]
+        buf.push_chars(rt, c, from, pos)
+        let hit = rt.substring(text, pos, end)
+        let result = rt.call(rep, UNDEFINED, [hit, Value.uint(pos.to_u64()), text])?
+        let value = rt.to_string(result)?
+        buf.push_value(mut rt, value)
+        if buf.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
+        from = end
+    }
+    buf.push_chars(rt, c, from, c.len)
+    rx_finish(mut rt, move buf)?
 }
 
 /// Reentrant user exec can report success forever without advancing.
@@ -204,6 +269,32 @@ priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u
             if next == to { continue }
         }
         steps += 1
+        if slot != RX_KEPT && !c.wide && rt.regexp_cache.programs[slot].program.linear && rx_can_inline(rt) {
+            // The private sticky splitter cannot escape. Read captures
+            // directly rather than creating and immediately unpacking m.
+            rt.poll()?
+            let caps: [i64; 20] = [-1; 20]
+            if rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), q.to_u64(), true, mut caps) {
+                let groups = rt.regexp_cache.programs[slot].program.group_count
+                rx_statics_lazy(mut rt, groups, text, caps, rt.hidden(o, 3))
+                let end = caps[1].to_u32()
+                if end != p {
+                    items.push(rt.substring(text, p, q))
+                    if items.len() >= limit { return rt.new_array(items) }
+                    for g in 1u64..groups.to_u64() + 1 {
+                        rx_poll(mut rt, items.len())?
+                        let a = caps[g * 2]
+                        items.push(if a < 0 { UNDEFINED } else { rt.substring(text, a.to_u32(), caps[g * 2 + 1].to_u32()) })
+                        if items.len() >= limit { return rt.new_array(items) }
+                    }
+                    p = end
+                    q = p
+                    continue
+                }
+            }
+            q += 1
+            continue
+        }
         rt.set(o, js.sym.LAST_INDEX, Value.uint(q.to_u64()))?
         let m = rx_exec(mut rt, o, text)?
         if !m.is_null() {
