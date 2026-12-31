@@ -54,12 +54,17 @@ def build(binary):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--binary',type=Path,default=ROOT / 'out/opt-test')
+    parser.add_argument('--extra', action='store_true')
     parser.add_argument('--no-build', action='store_true')
     args = parser.parse_args()
     args.binary.parent.mkdir(parents=True,exist_ok=True)
     if not args.no_build:
         build(args.binary)
     source = (BENCH / 'tiergap/kernels.js').read_text()
+    if args.extra:
+        extra = ''.join(f'F.{k} = () => {expr};\n' for k,expr in re.findall(
+            r'scripts\.(richards_\w+) = `(.*?)`;', (BENCH/'baseline.mjs').read_text(),re.S))
+        source = source.replace('const K =',extra+'const K =')
     failures = []
     print('kernel result turns baseline before after slow OSR/checks 3x(checks/generic/inlined/resume)')
     with tempfile.TemporaryDirectory() as tmp:
@@ -78,6 +83,10 @@ def main():
                 print(name,'FAIL',out.returncode,out.stderr[:500],out.stdout,flush=True)
                 continue
             result, turns, *values = out.stdout.split()
+            if int(values[-1].split('/')[0]) == 0:
+                failures.append(name)
+                print(name,'FAIL: no optimized native entry', flush=True)
+                continue
             ratios = [f'{int(s)/int(turns):.2f}' if int(turns) else '-' for s in values[:4]]
             print(name,result,turns,*ratios,*values[4:],flush=True)
     if failures:

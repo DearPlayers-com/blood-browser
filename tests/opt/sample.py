@@ -40,7 +40,7 @@ def build(path):
     if forced {
         js.opt_init(mut rt)
         rt.tier[0][27] = 1
-        rt.tier[0][57] = 1
+        rt.tier[0][57] = 2
     }
     defer { if forced { js.release_tier(mut rt) } }
     let at_resolution = mode == "module"''')

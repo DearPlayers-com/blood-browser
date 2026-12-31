@@ -280,6 +280,9 @@ pub fn opt_compile(g:OptGraph, targets:[u64],count:bool = false) -> OptNative {
         }
         if !done {
             if g.blocks[b].next == NIL { return OptNative {} }
+            // OSR may enter in the middle of a cycle (for instance at
+            // the return PC of a call); the closing edge can fall through.
+            if g.blocks[g.blocks[b].next].rank <= g.blocks[b].rank { loops += 1 }
             opt_edge_code(mut m,g,a,b,g.blocks[b].next,fall)
         }
     }
