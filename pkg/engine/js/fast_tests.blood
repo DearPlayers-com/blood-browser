@@ -910,3 +910,35 @@ test "some with captured regexp observes state, custom methods and coercion" {
         s.join()
     """, "true,1,false,0,true,1,true,1,false,3")?
 }
+
+test "sort checks the captured selector after a slow comparison" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let f = rt.eval_script("""
+        'use strict';
+        function make(key) {
+            return (a,b)=>key==='score'?b.score-a.score:a.name.localeCompare(b.name)
+        }
+        let cmp=make('score');
+        cmp({score:1},{score:2}); cmp
+    """, "sort")?
+    rt.no_gc += 1
+    rt.depth += 1
+    let plan = sort_callback(rt, f)
+    assert plan.guard != NIL && plan.descending && sort_guard(rt, plan)
+    rt.depth -= 1
+    rt.no_gc -= 1
+    verify_script("""
+        function run(key){
+            let cmp=(a,b)=>key==='score'?b.score-a.score:a.id-b.id;
+            let make=()=>[{id:1,score:1.5},{id:2,score:3.25},{id:3,score:2.5}];
+            let ids=a=>a.sort(cmp).map(x=>x.id).join('');
+            let s=ids(make());
+            let a=make();
+            Object.defineProperty(a[0],'score',{get(){key='id';return 1.5}});
+            ids(a);
+            return s+':'+ids(make())
+        }
+        run('score')
+    """, "231:123")?
+}

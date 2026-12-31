@@ -25,6 +25,7 @@ priv struct SortCallback {
     function: Value
     numbers: bool = false
     descending: bool = false
+    guard: u32 = NIL
     left: u32 = NIL
     right: u32 = NIL
 }
@@ -38,9 +39,34 @@ priv fn sort_callback(rt: Runtime, f: Value) -> SortCallback {
     if rt.units[info.unit].realm != rt.realm || rt.top.to_u64()+4+info.regs.to_u64() > rt.max_stack { return plain }
     if info.leaf == ((BIN+1) | (1<<16)) { return SortCallback { function:f, numbers:true } }
     if info.leaf == ((BIN+1) | (1<<8)) { return SortCallback { function:f, numbers:true, descending:true } }
-    if !info.callback || info.prefix != 2 { return plain }
-    let .Some(sites) = compare_sites(rt, info.start+2, info.end, info.first_site) else { return plain }
-    SortCallback { function:f, left:sites.0, right:sites.1 }
+    if info.prefix != 2 { return plain }
+    let pc = info.start+2
+    let guard = NIL
+    // A sort key selected by the enclosing function: SCOPED tmp;
+    // JFCMP tmp === constant; return x.field - y.field (or reversed).
+    // Only the fall-through path is known. The other arm can do anything.
+    if info.end-pc >= 9 && rt.code[pc] & 255 == SCOPED {
+        let tmp = (rt.code[pc] >> 8) & 255
+        if (tmp != 0 && tmp < 7) || rt.code[pc+1] != (JFCMP | 128 | (14 << 24)) || rt.code[pc+2] != tmp ||
+            rt.code[pc+4] >> 30 != 1 { return plain }
+        guard = pc
+        pc += 5
+    } else if !info.callback { return plain }
+    if pc >= info.end { return plain }
+    let descending = (rt.code[pc] >> 16 & 255) == 6
+    let .Some(sites) = compare_sites(rt, pc, info.end, info.first_site, descending) else { return plain }
+    SortCallback { function:f, left:sites.0, right:sites.1, descending, guard }
+}
+
+/// A slow comparison can change the captured binding. Check it anew
+/// without flattening ropes, coercing values or caching heap addresses.
+priv fn sort_guard(rt: Runtime, f: SortCallback) -> bool {
+    if f.guard == NIL { return true }
+    let load = rt.code[f.guard]
+    let env = scope_out(rt, rt.hidden(f.function, 1), (load >> 16) & 255)
+    let key = rt.val(env_slot(rt, env, load >> 24))
+    let expected = rt.consts[rt.code[f.guard+4] ^ RHS_CONST]
+    key.is_string() && key == expected
 }
 
 /// Below zero when `x` goes before `y`.
@@ -51,12 +77,13 @@ priv fn sort_order(mut rt: Runtime, f: SortCallback, x: Value, y: Value) -> f64 
     }
     if f.left != NIL && rt.fuel > 8 && !rt.gc_due && !rt.full_due && !rt.terminated &&
         !rt.out_of_memory && rt.live_bytes+rt.debt <= rt.heap_limit {
-        let a = field_slot(rt,x,f.left)
-        let b = field_slot(rt,y,f.right)
+        let a = field_slot(rt, if f.descending { y } else { x }, f.left)
+        let b = field_slot(rt, if f.descending { x } else { y }, f.right)
         if a != 0 && b != 0 {
             let l = rt.val(a)
             let r = rt.val(b)
-            if l.is_int() && r.is_int() && l != r {
+            if l.is_number() && r.is_number() && l.as_num() != r.as_num() &&
+                !l.as_num().is_nan() && !r.as_num().is_nan() && sort_guard(rt, f) {
                 rt.fuel -= 8
                 return l.as_num()-r.as_num()
             }
