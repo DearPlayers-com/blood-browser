@@ -125,7 +125,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             }
         }
         let ptr = if eligible && pc < rt.tier[2].len() { rt.tier[2][pc] } else { 0u64 }
-        if eligible && rt.tier[0][35] != 0 { ptr = opt_pick(mut rt,frame,ptr,hot_edge,entry) }
+        if eligible && rt.tier[0][35] != 0 {
+            if hot_edge || rt.tier[0][57] == 1 { ptr = opt_pick(mut rt,frame,ptr,hot_edge,entry) }
+            if ptr == 0 { opt_observe_call(mut rt,frame) }
+        }
         let v = js.EMPTY
         if ptr == 0 {
             rt.tier[0][25] += 1
@@ -136,6 +139,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
             let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
             let control = std.mem.replace(mut rt.tier[0],[])
+            if control[35] != 0 { control[48] = entry; control[49] = rt.max_stack.to_u64() }
             control[3] = depth-entry
             control[4] = rt.top.to_u64()
             control[5] = limit
@@ -165,7 +169,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let reason = (packet>>24)&255
             rt.tier[0][20+reason] += 1
             rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
-            if rt.tier[0][35] != 0 { opt_decode_exit(mut rt)? }
+            if rt.tier[0][35] != 0 && (rt.tier[0][41] != 0 || rt.tier[0][63] != 0) { opt_decode_exit(mut rt)? }
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }

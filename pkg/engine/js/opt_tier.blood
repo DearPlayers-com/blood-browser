@@ -45,8 +45,6 @@ priv fn opt_pick(mut rt:Runtime,frame:Frame,ptr:u64,hot:bool,entry:u64) -> u64 n
     // Validation 2 forces first entry but keeps real baseline chaining.
     let force = rt.tier[0][57] != 0
     let instrument = rt.tier[0][57] == 1
-    rt.tier[0][48] = entry
-    rt.tier[0][49] = rt.max_stack.to_u64()
     if force {
         if instrument { while rt.tier[0].len() < rt.code.len()+128 { rt.tier[0].push(0) } }
         if ptr == 0 && (frame.func >= rt.tier[3].len() || rt.tier[3][frame.func] < 3) {
@@ -70,10 +68,19 @@ priv fn opt_pick(mut rt:Runtime,frame:Frame,ptr:u64,hot:bool,entry:u64) -> u64 n
     if !force {
         let q = f.start
         let cycle = false
+        // Conservative eligibility: a VM barrier ends a native region.
+        // Do not pay for SSA and allocation if every candidate span
+        // already includes an operation without a native lowering.
+        let begin = q
         while q < f.end {
             let ins = decode_base(rt,q)
             if ins.op == SWITCH { return ptr }
-            if (opt_cond(ins.op) || ins.op == JMP) && ins.b <= q { cycle = true; break }
+            let op = ins.op
+            if (opt_cond(op) || op == JMP) && ins.b <= q && ins.b >= begin { cycle = true; break }
+            if !(op == MOV || op == LOAD || op == JMP || op == GET || op == PUT || op == SCOPED ||
+                op == STEP_LOCAL || op == UPDATE || op == AS_NUM || op == INDEX || op == SETINDEX ||
+                op == CALL || op == BARE_CALL || op == INVOKE || op == NATIVE_LOOP || op == LOOP_ENV ||
+                op == NATIVE_ITER || op == NATIVE_MASK || (op >= BIN && op < UN) || opt_cond(op)) { begin = ins.next }
             q = ins.next
         }
         if !cycle { return ptr }
@@ -159,6 +166,14 @@ priv fn opt_decode_exit(mut rt:Runtime) needs { jsjit.RunGenerated } fails { Thr
         }
         rt.tier[0][63] = 0
     }
+}
+
+/// Observe identity on cold instructions only. Do not decode every
+/// ordinary baseline exit (including high-frequency native calls).
+priv fn opt_observe_call(mut rt:Runtime,frame:Frame) {
+    let code = rt.code[frame.pc]&127
+    if code != CALL && code != BARE_CALL { return }
+    let d = decode_base(rt,frame.pc)
     if d.op == CALL || d.op == BARE_CALL {
         let f = rt.stack[frame.base+d.b]
         if rt.class_of(f) == CLASS_FUNCTION {
