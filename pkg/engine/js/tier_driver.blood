@@ -6,7 +6,7 @@ namespace js
 pub fn init_tier(mut rt:Runtime) {
     if !rt.tier.is_empty() { return }
     rt.tier.push(Vec.filled<u64>(44,0))
-    for _ in 0..4 { rt.tier.push([]) }
+    for _ in 0..5 { rt.tier.push([]) }
 }
 
 priv fn publish_stubs(mut cache:Vec<Vec<u64>>) -> bool needs { jsjit.RunGenerated } {
@@ -53,7 +53,7 @@ priv fn release_cache(cache:Vec<Vec<u64>>) needs { jsjit.RunGenerated } {
 /// only for decoded PCs and stay pinned until the whole run ends.
 priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     let f = rt.funcs[n]
-    if rt.tier[0][29] >= 8_388_608 { return }
+    if rt.code.len() > 1048576 || rt.tier[0][29] >= 8_388_608 { return }
     let start = std.perf.now_ns()
     let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling())
     rt.tier[0][30] += std.perf.now_ns()-start
@@ -66,9 +66,17 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     rt.tier[0][29] += plan.asm64.bytes.len()
     rt.tier[0][31] += plan.instructions.to_u64()
     while rt.tier[2].len() < rt.code.len() { rt.tier[2].push(0) }
+    while rt.tier[5].len() < rt.code.len()*3 { rt.tier[5].push(0) }
     for i in f.start..f.end {
         let off = plan.asm64.labels[i-f.start]
-        if off < plan.asm64.bytes.len() { rt.tier[2][i] = p+off.to_u64() }
+        if off >= plan.asm64.bytes.len() { continue }
+        let idx = i.to_u64()*3
+        let d = decode_base(rt,i)
+        let ins = rt.code[i].to_u64()
+        rt.tier[5][idx] = ins | (d.a.to_u64()<<32)
+        rt.tier[5][idx+1] = d.b.to_u64() | (d.c.to_u64()<<32)
+        rt.tier[5][idx+2] = (ins&127) | (d.next.to_u64()<<32)
+        rt.tier[2][i] = p+off.to_u64()
     }
     let ix = n.to_u64()*8
     while rt.tier[1].len() < ix+8 { rt.tier[1].push(0) }
@@ -152,8 +160,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let v = js.EMPTY
         if ptr == 0 {
             stamp = 0
-            rt.tier[0][25] += 1
-            v = dispatch_mode<u8>(mut rt,entry)?
+            v = dispatch_mode<u16>(mut rt,entry)?
         } else {
             // Reserve up to four spare records. None is a root until
             // committed. No GC or callbacks during the indirect borrow.
@@ -211,7 +218,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             return v
         }
         let now = rt.frames.len()
-        hot_edge = now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc))
+        hot_edge = ptr == 0 || now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc))
     }
     js.UNDEFINED
 }

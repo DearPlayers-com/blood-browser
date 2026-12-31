@@ -341,26 +341,54 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
     let base = frame.base
     let pc = frame.pc
     let step = std.mem.same_type<T,u8>()
-    let first = true
+    let cold = std.mem.same_type<T,u16>()
+    let initial = fi
+    let number = frame.func
+    let previous = NIL
+    let ticks = 0u64
+    defer { if cold { rt.tier[0][25] += ticks } }
     loop {
-        if step {
-            if !first {
+        // The ordinary specialization has neither a step flag nor a
+        // counter. Cold tier code stays here until a call/return or edge.
+        if step || cold {
+            if previous != NIL && (step || fi != initial || frame.func != number || pc <= previous) {
                 rt.frames[fi].pc = pc
                 return EMPTY
             }
-            first = false
+            previous = pc
+            ticks += 1
         }
-        let ins = rt.code[pc]
-        pc += 1
-        let op = ins & 127
-        let a = (ins >> 8) & 255
-        let b = (ins >> 16) & 255
-        let c = ins >> 24
-        if ins & 128 != 0 {
-            a = rt.code[pc]
-            b = rt.code[pc + 1]
-            c = rt.code[pc + 2]
-            pc += 3
+        let ins = 0u32
+        let op = 0u32
+        let a = 0u32
+        let b = 0u32
+        let c = 0u32
+        if step {
+            // The packet PC indexes the immutable descriptor installed
+            // with this mapping. No second VM fetch or wide decode.
+            let idx = pc.to_u64()*3
+            let lhs = rt.tier[5][idx]
+            let rhs = rt.tier[5][idx+1]
+            let next = rt.tier[5][idx+2]
+            ins = lhs.to_u32()
+            a = (lhs>>32).to_u32()
+            b = rhs.to_u32()
+            c = (rhs>>32).to_u32()
+            op = next.to_u32()
+            pc = (next>>32).to_u32()
+        } else {
+            ins = rt.code[pc]
+            pc += 1
+            op = ins & 127
+            a = (ins >> 8) & 255
+            b = (ins >> 16) & 255
+            c = ins >> 24
+            if ins & 128 != 0 {
+                a = rt.code[pc]
+                b = rt.code[pc + 1]
+                c = rt.code[pc + 2]
+                pc += 3
+            }
         }
         let dst = base + a
         // A single opcode match for numeric operands. Keeping this here
