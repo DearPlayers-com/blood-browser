@@ -281,3 +281,21 @@ test "regexp results keep fresh captures, writable metadata and group indices" {
         out+' '+log
         """, "xbx a0:0,a2:0")?
 }
+
+test "regexp compact global matches finish before user callbacks" {
+    verify_script("""
+        let re=/a/ig, steps=[];
+        let text='AbA'.replace(re,(m,i,s)=>{
+          steps.push(m+i+':'+re.lastIndex);
+          re.lastIndex=7;
+          re.exec=()=>null;
+          return 'x'
+        });
+        text+' '+steps
+        """, "xbx A0:0,A2:7")?
+    verify_script("""
+        let n=0;
+        Object.defineProperty(RegExp.prototype,'flags',{get(){n++; return 'g'}});
+        'aba'.replace(/a/g,'x')+n
+        """, "xbx1")?
+}

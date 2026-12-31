@@ -183,3 +183,27 @@ test "regexp Unicode buffer assertions ignore multiline and consume no character
     }
     check_match(r"\A\z\Z", "", "AzZ", [0, 3])?
 }
+
+test "regexp ordered fallback retains priority and replays captures at the winner" {
+    let a: Vec<u8> = Vec.filled(2000, 'a')
+    let caps: Vec<i64> = []
+    let s = Scratch.new()
+    for pattern in [r"(?:a|aa)+b|a+?", r"(?:a|aa)+b|a+", r"(a|aa)+b|(a+)"] {
+        let r = re(pattern, "")?
+        assert !r.frontier.is_empty()
+        assert r.exec(a.view_of(), 0, mut caps, mut s, 500000) == .Match
+        assert caps[0] == 0
+        assert caps[1] == (if pattern == r"(?:a|aa)+b|a+?" { 1 } else { 2000 })
+        if r.group_count == 2 {
+            assert caps[2] == -1 && caps[3] == -1
+            assert caps[4] == 0 && caps[5] == 2000
+        }
+    }
+}
+
+test "regexp required offsets distinguish variable widths and sticky ends" {
+    check_match(r"[0-9]{2}xyz", "", "abxyz12xyz", [5, 10])?
+    check_match(r"[0-9]+xyz", "", "abxyz123xyz", [5, 11])?
+    check_match(r".xyz$", "u", "a😀xyz", [1, 6])?
+    check_match(r".xyz$", "y", "abxyz", [])?
+}
