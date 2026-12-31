@@ -1,0 +1,104 @@
+namespace jsbench
+
+priv extern service Enter {
+    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut count:[u64]) -> u64
+}
+
+priv struct Stats {
+    exits:[u64;5] = [0;5]
+    count:[u64;1] = [0;1]
+}
+
+priv fn invoke(mut rt:js.Runtime, f:js.Value, plan:js.Baseline, ptr:u64, mut stats:Stats) -> js.Value
+    needs { Enter } fails { js.Throw } {
+    let top = rt.top
+    let realm = rt.realm
+    rt.tick()?
+    if top.to_u64()+2 > rt.max_stack || rt.depth >= rt.max_depth { fail rt.range_error("Stack limit") }
+    rt.depth += 1
+    defer {
+        rt.depth -= 1
+        rt.top = top
+        rt.frames.truncate(0)
+        rt.handlers.truncate(0)
+        rt.realm = realm
+    }
+    let _ = rt.push(f)
+    let _ = rt.push(js.UNDEFINED)
+    js.baseline_start(mut rt,top)?
+    loop {
+        let frame = rt.frames[0]
+        let offset = plan.asm64.labels[frame.pc-plan.start]
+        let fuel = rt.fuel.to_u64()
+        let packet = Enter.run(ptr+offset.to_u64(),mut rt.stack[frame.base.to_u64()..rt.top.to_u64()],mut rt.heap,fuel,mut stats.count)
+        let reason = (packet>>24)&255
+        stats.exits[reason] += 1
+        let v = js.baseline_exit(mut rt,packet)?
+        if !v.is_empty() {
+            rt.tick()?
+            return v
+        }
+    }
+    js.UNDEFINED
+}
+
+priv fn measure(src:str, n:u64) -> u8 needs { Enter, jsjit.Code, std.sys.Stdio } fails { std.sys.IoError } {
+    let host = web.Host.offline()?
+    let rt = js.Runtime.with_host(move host)
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns()+30000000000)
+    try {
+        let f = rt.eval_script(src,"baseline")?
+        if n == 0 || rt.class_of(f) != js.CLASS_FUNCTION { return 2 }
+        let _ = rt.push(f)
+        for _ in 0..3 { let _ = rt.call_open(f,js.UNDEFINED,[])? }
+        let info = rt.funcs[rt.heap[f.ix()+2].to_u32()]
+        if info.generator || info.async_fn || !rt.frames.is_empty() { return 2 }
+        let t = std.perf.now_ns()
+        let plan = js.baseline_compile(rt,info)
+        let compile_ns = std.perf.now_ns()-t
+        if plan.instructions == 0 { return 3 }
+        let ptr = jsjit.publish(plan.asm64.bytes)
+        if ptr == 0 { return 4 }
+        defer { let _ = jsjit.Code.release(ptr,plan.asm64.bytes.len()) }
+        let stats = Stats {}
+        let interp = 0u64
+        let native = 0u64
+        let result = js.UNDEFINED
+        for _ in 0..n {
+            let start = std.perf.now_ns()
+            let expected = rt.call_open(f,js.UNDEFINED,[])?
+            let middle = std.perf.now_ns()
+            result = invoke(mut rt,f,plan,ptr,mut stats)?
+            interp += middle-start
+            native += std.perf.now_ns()-middle
+            if result != expected && !(result.is_number() && expected.is_number() && result.as_num() == expected.as_num()) {
+                std.sys.Stdio.eprintln("mismatch: ${expected.bits} != ${result.bits}")
+                return 5
+            }
+        }
+        let answer = rt.to_text(result)?
+        std.sys.Stdio.write_out("$answer\t${interp/n}\t${native/n}\t$compile_ns\t${plan.instructions}\t${plan.asm64.bytes.len()}\t${stats.count[0]}\t${stats.exits[0]}\t${stats.exits[1]}\t${stats.exits[2]}\t${stats.exits[3]}\t${stats.exits[4]}\n")?
+        0
+    } catch {
+        js.Throw { v } => { std.sys.Stdio.eprintln(rt.format_uncaught(v)); 6 }
+        _ => ?
+    }
+}
+
+/// Floor for the transition alone: return the supplied fuel and feed
+/// it back to the same entry. No operation, dispatch or polling.
+priv fn transition_cost() -> u8 needs { Enter, jsjit.Code, std.sys.Stdio } fails { std.sys.IoError } {
+    let ptr = jsjit.publish([0x4c,0x89,0xc0,0xc3])
+    if ptr == 0 { return 4 }
+    defer { let _ = jsjit.Code.release(ptr,4) }
+    let regs = [js.UNDEFINED;1]
+    let heap = [0u64;1]
+    let count = [0u64;1]
+    let fuel = 1u64
+    let start = std.perf.now_ns()
+    for _ in 0..10000000 { fuel = Enter.run(ptr,mut regs,mut heap,fuel,mut count) }
+    let ns = std.perf.now_ns()-start
+    std.sys.Stdio.write_out("$ns ns for 10000000 transitions\n")?
+    if fuel == 1 { 0 } else { 5 }
+}
