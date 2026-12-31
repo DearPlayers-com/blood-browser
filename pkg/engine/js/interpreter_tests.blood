@@ -501,3 +501,20 @@ test "wide JSON siblings can change order, repeat keys and nest" {
         [a[0].e[0],a[1].e[0],Object.keys(a[2]).join(''),a[2].b].join(',')
         """, "5,10,ba,3")?
 }
+
+test "spread guards iterator hooks and proxy checks follow trap mutations" {
+    verify_script("""
+        let a=[1,2], b=[...a,3];
+        a[Symbol.iterator]=function*(){yield 4};
+        let c=[...a], p=Object.getPrototypeOf([][Symbol.iterator]()), orig=p.next;
+        p.next=function(){return {done:true}};
+        let d=[...b]; p.next=orig;
+        let caught=false;
+        let q=new Proxy({x:1},{get(t,k){
+          Object.defineProperty(t,k,{configurable:false,writable:false});
+          return 2;
+        }});
+        try { q.x } catch(e){ caught=e instanceof TypeError }
+        [b.length,c[0],d.length,caught].join(',')
+        """, "3,4,0,true")?
+}
