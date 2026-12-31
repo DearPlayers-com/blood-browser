@@ -40,10 +40,11 @@ pub struct Scratch {
     left: u64
     fuel: i64
     full: bool
+    simulate: bool
 }
 
 pub fn Scratch.new() -> Scratch {
-    Scratch { regs: [], stack: [], seen: [], memo: false, base: 0, span: 0, left: 0, fuel: 0, full: false }
+    Scratch { regs: [], stack: [], seen: [], memo: false, base: 0, span: 0, left: 0, fuel: 0, full: false, simulate: false }
 }
 
 /// Backtracking may use this many frames (16 bytes each).
@@ -97,6 +98,7 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
     }
     s.memo = false
     s.full = false
+    s.simulate = !points && !r.frontier.is_empty()
     s.base = at
     s.span = n - at + 1
     // Remembering costs a pass over its memory, so let ordinary work finish without.
@@ -135,6 +137,10 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
             return .Match
         }
         if end == 2 { return .Budget }
+        if end == 3 {
+            s.simulate = false
+            return frontier(r, input, at, sticky, mut caps, mut s)
+        }
         if sticky || at >= n { return .NoMatch }
         if r.seek == .Start { return .NoMatch }
         if lead != 0 {
@@ -382,6 +388,7 @@ priv fn attempt<T: Unit>(r: Regex, xs: [T], start: u32, mut s: Scratch) -> u8 {
     let fuel: i64 = s.fuel
     loop {
         if fuel <= 0 {
+            if s.simulate && s.left != 0 { return 3 }
             let more = refuel(mut s, r)
             fuel += more
             if fuel <= 0 { return 2 }
@@ -859,4 +866,89 @@ priv fn inner<T: Unit>(r: Regex, xs: [T], at: u64) -> u64 {
     let hit = T.find_text(xs, at + r.inner_offset, xs.len(), want)
     if hit == xs.len() { return hit }
     hit - r.inner_offset
+}
+
+/// Ordered Thompson simulation. A seed packs its start above the low
+/// byte containing its pc. Visit each pc once per position, depth first
+/// in split order. A match cuts off lower priority seeds, but previously
+/// queued continuations may supersede it (greedy repetition).
+@cold
+@overflow(wrap)
+priv fn frontier<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut caps: Vec<i64>, mut s: Scratch) -> Outcome {
+    let queue: [u64; 194] = [0; 194]
+    let pending: [u32; 96] = [0; 96]
+    let visited: [u32; 96] = [NONE; 96]
+    let base: u64 = 0
+    let size: u64 = 0
+    let best = xs.len() + 1
+    let end: u64 = 0
+    let at = start
+    loop {
+        if best > xs.len() && (!sticky || at == start) {
+            queue[base + size] = at << 8
+            size += 1
+        }
+        let next = 97 - base
+        let count: u64 = 0
+        let c = if at < xs.len() { T.at(xs, at) } else { NONE }
+        for k in 0..size {
+            let seed = queue[base + k]
+            let origin = seed >> 8
+            let pc = seed & 255
+            let sp: u64 = 0
+            loop {
+                if visited[pc] != at.to_u32() {
+                    if s.left == 0 { return .Budget }
+                    s.left -= 1
+                    visited[pc] = at.to_u32()
+                    let i = r.frontier[pc]
+                    let take = match i.op {
+                        .Match => { best = origin; end = at; break },
+                        .Jump => { pc = i.a.to_u64(); continue },
+                        .Split => {
+                            pending[sp] = i.b
+                            sp += 1
+                            pc = i.a.to_u64()
+                            continue
+                        },
+                        .Char => c == i.a,
+                        .Pair => c == i.a || c == i.b,
+                        .Point | .Set => c != NONE && in_class(r, i.a, c),
+                        _ => {
+                            let ok = match i.op {
+                                .Bol => at == 0,
+                                .Eol => at == xs.len(),
+                                .BolLine => at == 0 || is_line_end(T.at(xs, at - 1)),
+                                .EolLine => at == xs.len() || is_line_end(c),
+                                .Word | .NotWord => at_word_edge(xs, at, (i.flags & F_ON) != 0) == (i.op == .Word),
+                                _ => false,
+                            }
+                            if ok { pc += 1; continue }
+                            false
+                        },
+                    }
+                    if take {
+                        queue[next + count] = (origin << 8) | (pc + 1)
+                        count += 1
+                    }
+                }
+                if sp == 0 { break }
+                sp -= 1
+                pc = pending[sp].to_u64()
+            }
+            if end == at && best <= xs.len() { break }
+        }
+        if at == xs.len() || (count == 0 && (sticky || best <= xs.len())) { break }
+        size = count
+        base = next
+        at += 1
+    }
+    if best > xs.len() { return .NoMatch }
+    if r.group_count == 0 { return literal_result(mut caps, best, end - best) }
+    // Replay the winning start only, with the original capture semantics.
+    for i in 0..r.regs.to_u64() { s.regs[i] = NONE }
+    s.fuel = 0
+    if attempt(r, xs, best.to_u32(), mut s) != 1 { return .Budget }
+    fill(r, s, mut caps)
+    .Match
 }

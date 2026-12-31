@@ -104,7 +104,7 @@ priv const MAX_CODE: u64 = 4_000_000
 priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
     let r: Regex = Regex {
         flags, group_count: t.groups, group_names: []
-        code: [], regs: (t.groups + 1) * 2, loops: [], text: [], refs: [], tries: []
+        code: [], frontier: [], regs: (t.groups + 1) * 2, loops: [], text: [], refs: [], tries: []
         bits: [], shuffle: [], wide: [], ranges: [], tables: [], canon_from: [], canon_to: []
         seek: Seek.Every, seek_from: 0, seek_len: 0, seek_class: 0, seek_end: true, need: EOF, lead: 0
         memo: [], spots: [], live: [], slots: 0
@@ -127,6 +127,7 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
     }
     r.group_names = move t.named_groups
     r.linear = is_linear_latin(r)
+    if !r.linear && r.slots != 0 { r.frontier = lower_frontier(r) }
     r
 }
 
@@ -874,4 +875,52 @@ priv fn plan_width(mut r: Regex) {
         }
     }
     r.minimum = width
+}
+
+/// Bounded Thompson program for searches that exhaust the cheap attempt.
+/// Each consuming edge takes one unit. Leave large counts, nullable loop
+/// guards, references, assertions with bodies and string sets to the VM.
+@overflow(wrap)
+priv fn lower_frontier(r: Regex) -> Vec<Inst> {
+    if r.code.len() > 96 { return [] }
+    let offsets: [u32; 96] = [0; 96]
+    let out: Vec<Inst> = []
+    for pc in 0..r.code.len() {
+        let i = r.code[pc]
+        offsets[pc] = out.len().to_u32()
+        match i.op {
+            .Char | .Pair | .Set | .Point | .Bol | .Eol | .BolLine | .EolLine |
+            .Word | .NotWord | .Split | .Jump | .Match => out.push(i),
+            .Save | .Clear => {},
+            .Text => {
+                if i.b > 96 { return [] }
+                for k in i.a..i.a + i.b { out.push(Inst { op: .Char, a: r.text[k.to_u64()].to_u32() }) }
+            },
+            .Run | .RunLazy => {
+                let l = r.loops[i.a.to_u64()]
+                if l.least > 96 || (l.most != INF && l.most > 96) { return [] }
+                let take = Inst { op: .Set, a: l.class }
+                for _ in 0..l.least { out.push(take) }
+                let open = l.most == INF
+                let extra: u32 = if open { 1 } else { l.most - l.least }
+                let start = out.len().to_u32()
+                let exit = start + (if open { 3 } else { extra * 2 })
+                for _ in 0..extra {
+                    let body = out.len().to_u32() + 1
+                    out.push(Inst { op: .Split, a: if l.lazy { exit } else { body }, b: if l.lazy { body } else { exit } })
+                    out.push(take)
+                }
+                if open { out.push(Inst { op: .Jump, a: start }) }
+            },
+            _ => return [],
+        }
+        if out.len() > 96 { return [] }
+    }
+    for pc in 0..r.code.len() {
+        let i = r.code[pc]
+        let k = offsets[pc].to_u64()
+        if i.op == .Jump || i.op == .Split { out[k].a = offsets[i.a.to_u64()] }
+        if i.op == .Split { out[k].b = offsets[i.b.to_u64()] }
+    }
+    out
 }
