@@ -501,6 +501,9 @@ priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
     rt.funcs[number].start = b.origin
     rt.funcs[number].end = b.here()
     rt.funcs[number].regs = b.high
+    rt.funcs[number].plain_entry = (info.kind is .Normal | .Method) && !info.async_fn && !info.generator &&
+        info.index != 0 && rt.funcs[number].leaf == 0 && rt.funcs[number].expression.op == 0 &&
+        rt.funcs[number].scalar == 0 && rt.funcs[number].reduction == 0
     charge_metadata(mut rt, b.code.len() * 4 + b.sites.len() * 64 + b.values.len() * 8 + b.call_positions.len() * 8)
     if !b.kernels.is_empty() {
         charge_metadata(mut rt, b.kernels.len() * 512)

@@ -5,6 +5,8 @@ priv const NIL: u32 = 0xFFFF_FFFF
 pub struct Func {
     pub unit: u32, pub index: u32, pub start: u32, pub regs: u32, pub end: u32
     pub ctor: bool, pub strict: bool
+    /// Compiled ordinary entry with no alternate call implementation.
+    pub plain_entry: bool = false
     pub kind: js.ast.FuncKind
     pub generator: bool, pub async_fn: bool
     /// Initial contiguous ARG instructions that frame setup can copy directly.

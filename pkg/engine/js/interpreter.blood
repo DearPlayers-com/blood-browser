@@ -891,29 +891,32 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let kind = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0 }
                 if kind == CLASS_FUNCTION {
                     let n = rt.heap[f.ix() + 2].to_u32()
-                    if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
-                        fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
-                        let from = (base + b + 2).to_u64()
-                        let v = if rt.funcs[n].leaf != 0 {
-                            leaf_value(rt.funcs[n].leaf, rt.stack[from..from + c.to_u64()])
-                        } else { inline_expr(mut rt, n, f, base + b, c) }
-                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
-                    }
-                    if op == BARE_CALL && c == 1 && rt.funcs[n].reduction != 0 && rt.host.jit.is_some() &&
-                        !rt.gc_stress && !rt.gc_due && !rt.full_due && !rt.out_of_memory && !rt.terminated && rt.fuel > 0 &&
-                        rt.live_bytes+rt.debt <= rt.heap_limit {
-                        let arg = rt.stack[base+b+2]
-                        let folded = factor_reduction(mut rt,frame,f,arg)
-                        if !folded.answer.is_empty() {
-                            pay_backedges(mut rt,folded.cost)?
-                            jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FOLDED, folded.turns.to_u64())
-                            rt.stack[dst] = folded.answer
-                            continue
+                    let plain = rt.funcs[n].plain_entry
+                    if !plain {
+                        if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
+                            fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
+                            let from = (base + b + 2).to_u64()
+                            let v = if rt.funcs[n].leaf != 0 {
+                                leaf_value(rt.funcs[n].leaf, rt.stack[from..from + c.to_u64()])
+                            } else { inline_expr(mut rt, n, f, base + b, c) }
+                            if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                         }
-                    }
-                    if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
-                        let v = scalar_call(mut rt, f, n, base + b + 2, c)?
-                        if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
+                        if op == BARE_CALL && c == 1 && rt.funcs[n].reduction != 0 && rt.host.jit.is_some() &&
+                            !rt.gc_stress && !rt.gc_due && !rt.full_due && !rt.out_of_memory && !rt.terminated && rt.fuel > 0 &&
+                            rt.live_bytes+rt.debt <= rt.heap_limit {
+                            let arg = rt.stack[base+b+2]
+                            let folded = factor_reduction(mut rt,frame,f,arg)
+                            if !folded.answer.is_empty() {
+                                pay_backedges(mut rt,folded.cost)?
+                                jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FOLDED, folded.turns.to_u64())
+                                rt.stack[dst] = folded.answer
+                                continue
+                            }
+                        }
+                        if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
+                            let v = scalar_call(mut rt, f, n, base + b + 2, c)?
+                            if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
+                        }
                     }
                     if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
                         rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) {
@@ -928,20 +931,21 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     } else {
                         let top = rt.top
                         let args = base + b
-                        // A hot method call with an object receiver needs no
-                        // boxing, constructor, activation or stack growth.
-                        // Publish the full frame before running any bytecode.
+                        // Nullish receivers in sloppy functions need the global,
+                        // not ToObject. Only substitute in the callee's register;
+                        // the caller still owns the original argument window.
                         let end = top.to_u64() + rt.funcs[n].regs.to_u64()
-                        if op != NEW && rt.funcs[n].start != NIL && fi < 15999 &&
-                            end <= rt.max_stack && end <= rt.stack.len() &&
+                        let receiver = rt.stack[args+1]
+                        let global = plain && !rt.funcs[n].strict && receiver.is_nullish()
+                        if op != NEW && fi < 15999 && end <= rt.max_stack && end <= rt.stack.len() &&
                             rt.units[rt.funcs[n].unit].realm == rt.realm &&
-                            !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
-                            (rt.funcs[n].kind is .Normal | .Method) &&
-                            (rt.funcs[n].strict || rt.stack[args+1].is_object()) {
+                            (plain || (rt.funcs[n].start != NIL && !rt.funcs[n].async_fn && !rt.funcs[n].generator &&
+                                (rt.funcs[n].kind is .Normal | .Method))) &&
+                            (global || rt.funcs[n].strict || receiver.is_object()) {
                             let copied = std.num.min(rt.funcs[n].prefix.to_u32(), c)
                             rt.stack[top] = UNDEFINED
                             rt.stack[top+1] = Value { bits: rt.heap[f.ix()+3] }
-                            rt.stack[top+2] = rt.stack[args+1]
+                            rt.stack[top+2] = if global { rt.intrinsics[rt.realm * INTRINSICS + P_GLOBAL] } else { receiver }
                             rt.stack[top+3] = f
                             rt.stack[top+4] = UNDEFINED
                             for i in 0u32..copied { rt.stack[top+5+i] = rt.stack[args+2+i] }
@@ -949,7 +953,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                             frame = Frame { pc:rt.funcs[n].start+copied, base:top,
                                 first_site:rt.funcs[n].first_site, func:n, dst, argc:c, args:args+2,
                                 handler:rt.handlers.len().to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED }
-                            record_hit(mut rt, n)
+                            if rt.host.tools.recording_coverage { record_hit(mut rt, n) }
                             rt.enter_frame(frame)
                             fi += 1
                             base = top
