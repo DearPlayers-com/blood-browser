@@ -4,6 +4,7 @@ namespace jsjit
 pub struct X64 {
     pub bytes: Vec<u8> = []
     pub labels: Vec<u32> = []
+    priv referenced: Vec<bool> = []
     priv patches: Vec<u32> = []
 }
 
@@ -12,7 +13,10 @@ pub fn X64.emit(mut m:X64, data:[u8]) {
 }
 
 pub fn X64.word(mut m:X64, x:u32) {
-    for i in 0u32..4 { m.bytes.push((x >> (i*8)).to_u8()) }
+    m.bytes.push(x.to_u8())
+    m.bytes.push((x>>8).to_u8())
+    m.bytes.push((x>>16).to_u8())
+    m.bytes.push((x>>24).to_u8())
 }
 
 pub fn X64.imm(mut m:X64, reg:u8, x:u64) {
@@ -23,6 +27,10 @@ pub fn X64.imm(mut m:X64, reg:u8, x:u64) {
 
 /// mov reg,[rdi+slot*8] or its inverse, low GPRs.
 pub fn X64.slot(mut m:X64, load:bool, reg:u8, slot:u32) {
+    if slot < 16 {
+        m.emit([0x48,if load { 0x8b } else { 0x89 },0x47+reg*8,(slot*8).to_u8()])
+        return
+    }
     m.emit([0x48, if load { 0x8b } else { 0x89 }, 0x87 + reg*8])
     m.word(slot*8)
 }
@@ -34,6 +42,7 @@ pub fn X64.scalar(mut m:X64, op:u8) {
 pub fn X64.label(mut m:X64) -> u32 {
     let n = m.labels.len().to_u32()
     m.labels.push(0xffff_ffff)
+    m.referenced.push(false)
     n
 }
 
@@ -42,6 +51,7 @@ pub fn X64.bind(mut m:X64, id:u32) { m.labels[id] = m.bytes.len().to_u32() }
 /// Condition 16 denotes an unconditional jump.
 pub fn X64.jump(mut m:X64, cc:u8, id:u32) {
     if cc == 16 { m.bytes.push(0xe9) } else { m.emit([0x0f,0x80+cc]) }
+    m.referenced[id] = true
     m.patches.push(m.bytes.len().to_u32())
     m.word(id)
 }
@@ -73,3 +83,14 @@ test "clang -c / objdump -d: movq 256(%rdi),%rsi; addsd %xmm1,%xmm0; jne start" 
 }
 
 pub fn X64.new() -> X64 { X64 {} }
+
+
+pub fn X64.used(m:X64,id:u32) -> bool { m.referenced[id] }
+
+
+pub fn X64.reserve_plan(mut m:X64, words:u64) {
+    m.bytes = Vec.with_capacity(words*88)
+    m.labels = Vec.with_capacity(words*5)
+    m.referenced = Vec.with_capacity(words*5)
+    m.patches = Vec.with_capacity(words*6)
+}

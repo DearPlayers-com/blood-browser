@@ -33,7 +33,7 @@ priv fn invoke(mut rt:js.Runtime, f:js.Value, plan:js.Baseline, ptr:u64, mut sta
         }
         let offset = plan.asm64.labels[frame.pc-plan.start]
         if offset >= plan.asm64.bytes.len() { fail rt.range_error("Invalid baseline entry") }
-        let fuel = rt.fuel.to_u64()
+        let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
         let packet = Enter.run(ptr+offset.to_u64(),mut rt.stack[frame.base.to_u64()..rt.top.to_u64()],mut rt.heap,fuel,mut stats.count)
         if stats.count[1] != 0 {
             js.baseline_publish_handler(mut rt,stats.count[1],stats.count[2])

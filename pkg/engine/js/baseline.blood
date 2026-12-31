@@ -12,10 +12,10 @@ pub struct Baseline {
 
 /// RAX and RSI contain the two boxed inputs. R10 and R11 are scratch.
 /// R8 holds remaining fuel; R9 counts instructions since entry.
-priv fn bail(mut m:jsjit.X64, pc:u32, reason:u8) {
-    m.imm(0,(pc.to_u64()<<32) | (reason.to_u64()<<24))
-    // pc:32 | reason:8 | remaining fuel:24.
-    m.emit([0x4c,0x09,0xc0,0xc3])
+priv fn cold_exit(mut m:jsjit.X64,pc:u32,shared:u32) {
+    m.bytes.push(0xb8)
+    m.word(pc)
+    m.jump(16,shared)
 }
 
 priv fn check_tag(mut m:jsjit.X64, right:bool, tag:u64) {
@@ -77,10 +77,14 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
             match k {
                 0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); m.jump(0,miss) }
                 2 => {
-                    m.emit([0x0f,0xaf,0xc6])
+                    m.emit([0x41,0x89,0xc3,0x0f,0xaf,0xc6])
                     m.jump(0,miss)
                     m.emit([0x85,0xc0])
-                    m.jump(4,miss) // possible negative zero
+                    let nonzero = m.label()
+                    m.jump(5,nonzero)
+                    m.emit([0x41,0x09,0xf3])
+                    m.jump(8,miss) // negative zero
+                    m.bind(nonzero)
                 }
                 9 => m.emit([0x21,0xf0])
                 10 => m.emit([0x09,0xf0])
@@ -141,8 +145,8 @@ priv fn bounded(mut m:jsjit.X64, miss:u32) {
 }
 
 priv fn heap_add(mut m:jsjit.X64, delta:u32, miss:u32) {
-    m.emit([0x48,0x05])
-    m.word(delta)
+    if delta < 128 { m.emit([0x48,0x83,0xc0,delta.to_u8()]) }
+    else { m.emit([0x48,0x05]); m.word(delta) }
     bounded(mut m,miss)
 }
 
@@ -270,7 +274,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         m.imm(0,rt.consts[b | (c<<8)].bits)
         m.slot(false,0,a)
     } else if op == RET {
-        bail(mut m,pc,0)
+        return 0
     } else if (op == SCOPED || op == SET_SCOPED) && b < 16 && c < ENV_INLINE && f.regs > 1 {
         let levels = if op == SCOPED { b } else { b>>1 }
         m.slot(true,0,1)
@@ -384,7 +388,11 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
 pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
     let m = jsjit.X64.new()
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
+    m.reserve_plan((f.end-f.start).to_u64())
     for _ in f.start..f.end { let _ = m.label() }
+    let shared = m.label()
+    for _ in 0..4 { let _ = m.label() }
+    let exits: Vec<u32> = Vec.with_capacity((f.end-f.start).to_u64()*4)
     let pc = f.start
     let count = 0u32
     while pc < f.end {
@@ -396,13 +404,25 @@ pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
         let miss = m.label()
         let poll = m.label()
         let reason = lower_base(mut m,rt,f,pc,d,miss,poll)
-        if reason != 1 && d.next < f.end { m.jump(16,d.next-f.start) }
-        m.bind(miss)
-        bail(mut m,pc,reason)
-        m.bind(poll)
-        bail(mut m,pc,4)
+        if reason <= 1 { cold_exit(mut m,pc,shared+reason.to_u32()) }
+        if m.used(miss) { exits.push(miss); exits.push(pc); exits.push(shared+reason.to_u32()) }
+        if m.used(poll) { exits.push(poll); exits.push(pc); exits.push(shared+4) }
         pc = d.next
         count += 1
+    }
+    // Guard failures branch out of line. The hot path falls through.
+    let at = 0u64
+    while at < exits.len() {
+        m.bind(exits[at])
+        cold_exit(mut m,exits[at+1],exits[at+2])
+        at += 3
+    }
+    for reason in 0u32..5 {
+        if !m.used(shared+reason) { continue }
+        m.bind(shared+reason)
+        m.emit([0x48,0xc1,0xe0,32,0x4c,0x09,0xc0])
+        if reason != 0 { m.emit([0x48,0x0d]); m.word(reason<<24) }
+        m.bytes.push(0xc3)
     }
     if !m.resolve() { return Baseline {} }
     Baseline { asm64:move m, instructions:count, start:f.start }
@@ -602,7 +622,7 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
 }
 
 pub fn baseline_exit(mut rt:Runtime, packet:u64) -> Value fails { Throw } {
-    rt.fuel = (packet & 0xffffff).to_i32()
+    if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
     let pc = (packet >> 32).to_u32()
     try { step_base(mut rt,pc)? } catch {
         Throw { v } => {
