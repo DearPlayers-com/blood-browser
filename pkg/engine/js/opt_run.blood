@@ -50,6 +50,8 @@ priv fn opt_condition(rt: Runtime, op: u32, v: Value) -> bool {
 
 priv fn opt_array_ok(rt: Runtime, v: Value, write: bool) -> bool {
     if rt.class_of(v) != CLASS_ARRAY { return false }
+    let len = rt.val(v.ix()+2)
+    if !len.is_int() || len.ix() > rt.list_cap(rt.elems(v.ix())) { return false }
     if !write { return true }
     let o = v.ix()
     rt.heap[o] & (HF_FROZEN_ELEMS | HF_SEALED_ELEMS | HF_NO_EXTEND | HF_FIXED_LENGTH | HF_PROTO) == 0 &&
@@ -120,8 +122,24 @@ pub fn opt_run(mut rt: Runtime, g: OptGraph, mut feedback: OptFeedback, borrowed
                 .Constant => { val = Value { bits:n.bits } }
                 .Box => { if g.nodes[n.x].rep is .F64 { val = Value.num(x.as_num()) } }
                 .Unbox => { if n.rep is .F64 { val = Value.double(x.as_num()) } }
+                .IntPair => { miss = !x.is_int() || !y.is_int() }
                 .Int => { miss = !x.is_int() }
                 .Number => { miss = !x.is_number(); if !miss { val = Value.double(x.as_num()) } }
+                .Poly => {
+                    let site = g.poly[n.imm]
+                    miss = true
+                    if x.is_object() {
+                        for i in 0u32..4 {
+                            let off = site.slots[i]
+                            if site.shapes[i] != 0 && site.shapes[i] == rt.shape_of(x.ix()) &&
+                                site.watched & (1u8 << i.to_u8()) == 0 && off != 0 && off < OVERFLOW_OFFSET {
+                                val = rt.val(x.ix()+off)
+                                miss = false
+                                break
+                            }
+                        }
+                    }
+                }
                 .Shape => { miss = !x.is_object() || rt.shape_of(x.ix()) != n.shape }
                 .Epoch => { miss = rt.epoch != n.imm }
                 .Callee => {

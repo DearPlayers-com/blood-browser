@@ -1,0 +1,104 @@
+namespace js
+
+/// Prove an int fact over a component of mutually forwarding phis.
+/// Every external seed must prove the fact; a non-negative checked
+/// increment preserves the sign fact on its success edge.
+priv fn opt_int_component(g: OptGraph, start: u32, positive: bool) -> bool {
+    let todo: Vec<u32> = [start]
+    let seen: Vec<u32> = []
+    let seed = false
+    while !todo.is_empty() {
+        let v = todo.pop() ?? NIL
+        if seen.contains(v) { continue }
+        if seen.len() >= 64 { return false }
+        seen.push(v)
+        let n = g.nodes[v]
+        if n.op is .Phi {
+            for p in g.blocks[n.block].pred {
+                if g.blocks[p].rank != NIL { todo.push(g.blocks[p].out[n.imm]) }
+            }
+        } else if n.op is .Constant {
+            let c = Value { bits:n.bits }
+            if !c.is_int() || (positive && c.as_int() < 0) { return false }
+            seed = true
+        } else if n.op is .Box && g.nodes[n.x].rep is .I32 {
+            let a = g.nodes[n.x]
+            if !positive || a.lo >= 0 { seed = true; continue }
+            if !(a.op is .Checked | .Arithmetic) || a.imm != 0 || g.nodes[a.y].lo < 0 { return false }
+            let left = g.nodes[a.x]
+            if !(left.op is .Unbox | .Int) { return false }
+            todo.push(left.x)
+        } else { return false }
+    }
+    seed
+}
+
+/// A true signed less-than edge gives the left operand headroom for
+/// +1. It also proves the upper bound for the same dense array: Dense
+/// admits only lengths that fit in the list and the signed domain.
+priv fn opt_limit(g: OptGraph, b: u32, x: u32, array: u32) -> bool {
+    let child = b
+    while child != 0 {
+        let p = g.blocks[child].dom
+        if g.blocks[child].pred.len() == 1 && g.blocks[p].taken != g.blocks[p].next {
+            for id in g.blocks[p].code {
+                let br = g.nodes[id]
+                if !(br.op is .Branch) || br.x == NIL { continue }
+                if (br.imm == JF) != (child == g.blocks[p].next) { continue }
+                let cmp = g.nodes[br.x]
+                if !(cmp.op is .Compare) || cmp.imm != 16 || cmp.x != x || !(g.nodes[cmp.y].rep is .I32) { continue }
+                if array == NIL { return true }
+                let rhs = g.nodes[cmp.y]
+                if !(rhs.op is .Unbox | .Int) { continue }
+                let len = g.nodes[rhs.x]
+                if len.op is .Length && len.x == array { return true }
+            }
+        }
+        child = p
+    }
+    false
+}
+
+priv fn opt_refine(mut g: OptGraph) {
+    let link = Vec.filled(g.nodes.len(),NIL)
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        if n.dead { continue }
+        if n.op is .Int && g.nodes[n.x].op is .Phi && opt_int_component(g,n.x,false) {
+            g.nodes[i].op = .Unbox
+            g.nodes[i].state = NIL
+            g.nodes[i].y = NIL
+        }
+        if n.op is .Checked && n.imm == 0 && g.nodes[n.y].lo == 1 && g.nodes[n.y].hi == 1 &&
+            opt_limit(g,n.block,n.x,NIL) {
+            g.nodes[i].op = .Arithmetic
+            g.nodes[i].state = NIL
+        }
+        if n.op is .Bounds && g.nodes[n.y].op is .Capacity {
+            let key = g.nodes[n.x]
+            if (key.op is .Unbox | .Int) && opt_int_component(g,key.x,true) &&
+                opt_limit(g,n.block,n.x,g.nodes[n.y].x) { link[i] = n.x }
+        }
+    }
+    opt_rewrite(mut g,link)
+}
+
+/// One branch compares both tag halves. Never combine checks from
+/// different snapshots or across a side effect.
+priv fn opt_pairs(mut g: OptGraph) {
+    for b in g.order {
+        let prev = NIL
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead { continue }
+            if n.op is .Int && prev != NIL && g.nodes[prev].op is .Int &&
+                g.nodes[prev].state == n.state && g.nodes[prev].y == n.x && g.nodes[prev].x == n.y {
+                g.nodes[prev].op = .IntPair
+                g.nodes[id].op = .Unbox
+                g.nodes[id].state = NIL
+                g.nodes[id].y = NIL
+            }
+            prev = id
+        }
+    }
+}

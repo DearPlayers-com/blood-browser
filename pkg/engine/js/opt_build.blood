@@ -48,7 +48,7 @@ priv fn opt_arithmetic(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, stat
         if !opt_numeric(k,mode) || (cmp && (k < 12 || d.c == NIL)) { return false }
         let rhs = opt_rhs(mut g,b,rt,r,d.c)
         let v = opt_math(mut g,b,state,r[if cmp { d.a } else { d.b }],rhs,k,mode)
-        if cmp { let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, x:v, imm:JF }) }
+        if cmp { let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, state, x:v, imm:JF }) }
         else { r[d.a] = opt_box(mut g,b,v) }
         return true
     }
@@ -68,7 +68,7 @@ priv fn opt_arithmetic(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, stat
         // guards still resume with the pre-increment register map.
         let rhs = opt_rhs(mut g,b,rt,r,d.c)
         let cond = opt_math(mut g,b,state,r[d.a],rhs,if dec { 18 } else { 16 },mode)
-        let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, x:cond, imm:op })
+        let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, state, x:cond, imm:op })
     }
     true
 }
@@ -78,6 +78,12 @@ priv fn opt_property(mut g: OptGraph, b: u32, state: u32, site: Site, recv: u32,
     if read && site.key == js.sym.LENGTH && site.inline_offset == 0 {
         let obj = opt_emit(mut g,b,OptNode { op:.Dense, rep:.Ref, x:recv, state })
         return opt_emit(mut g,b,OptNode { op:.Length, x:obj })
+    }
+    if read && site.shapes[1] != 0 && site.inline_offset != 0 && site.watched & 3 == 0 &&
+        site.slots[1] != 0 && site.slots[1] < OVERFLOW_OFFSET {
+        let ix = g.poly.len().to_u32()
+        g.poly.push(site)
+        return opt_emit(mut g,b,OptNode { op:.Poly, x:recv, state, imm:ix })
     }
     if site.inline_offset != 0 && site.shapes[0] != 0 && (read || site.watched & 16 == 0) {
         let obj = opt_emit(mut g,b,OptNode { op:.Shape, rep:.Ref, x:recv, shape:site.shapes[0], state })
@@ -106,7 +112,7 @@ priv fn opt_lower(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u3
         return
     }
     if op == JMP || op == JEMPTY || (op >= JF && op <= JDEF) {
-        let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, imm:op, x:if op == JMP { NIL } else { r[a] } })
+        let _ = opt_emit(mut g,b,OptNode { op:.Branch, rep:.Effect, state, imm:op, x:if op == JMP { NIL } else { r[a] } })
         return
     }
     // Optional accelerator hints have a complete unfused fall-through.
@@ -126,7 +132,7 @@ priv fn opt_lower(mut g: OptGraph, b: u32, rt: Runtime, d: BaselineOp, state: u3
             if id != NIL { if op == GET { r[a] = id }; return }
         }
         if op == INDEX || op == SETINDEX {
-            let obj = opt_emit(mut g,b,OptNode { op:.Dense, rep:.Ref, x:r[d.b], imm:op, state })
+            let obj = opt_emit(mut g,b,OptNode { op:.Dense, rep:.Ref, x:r[d.b], imm:if op == SETINDEX { op } else { 0 }, state })
             let key = opt_emit(mut g,b,OptNode { op:.Int, rep:.I32, x:r[d.c], state })
             let cap = opt_emit(mut g,b,OptNode { op:.Capacity, rep:.I32, x:obj, lo:0 })
             let idx = opt_emit(mut g,b,OptNode { op:.Bounds, rep:.I32, x:key, y:cap, state, lo:0 })

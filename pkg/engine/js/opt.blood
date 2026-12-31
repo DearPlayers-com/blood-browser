@@ -7,7 +7,7 @@ pub enum OptRep { Tagged, I32, F64, Bool, Ref, Effect }
 @derive(Copy, Eq, Show)
 pub enum OptOp {
     Input, Phi, Constant, Argument, Environment, Box, Unbox,
-    Int, Number, Shape, Callee, Dense, Bounds, Present, Epoch, Room,
+    Int, IntPair, Number, Shape, Poly, Callee, Dense, Bounds, Present, Epoch, Room,
     Checked, Arithmetic, Compare, Length, Capacity, Element, WriteElement,
     Slot, WriteSlot, Holder, Scope, Call, Generic, Branch, Return, Enter
 }
@@ -65,6 +65,7 @@ pub struct OptGraph {
     pub nodes: Vec<OptNode> = []
     pub states: Vec<OptState> = []
     pub order: Vec<u32> = []
+    pub poly: Vec<Site> = []
     pub inlined: u32 = 0
 }
 
@@ -99,12 +100,12 @@ pub fn opt_failed(mut f: OptFeedback, func: u32, pc: u32, op: OptOp, x: Value, y
     s.left = x.bits
     s.right = y.bits
     s.failures += 1
-    s.mode = if s.mode == 0 && (op is .Checked || (op is .Int && x.is_number() && y.is_number())) { 1 } else { 2 }
+    s.mode = if s.mode == 0 && (op is .Checked || ((op is .Int | .IntPair) && x.is_number() && y.is_number())) { 1 } else { 2 }
     opt_record(mut f,s)
 }
 
 priv fn opt_guard(op: OptOp) -> bool {
-    op is .Int | .Number | .Shape | .Callee | .Dense | .Bounds | .Present | .Epoch | .Room | .Checked
+    op is .Int | .IntPair | .Number | .Shape | .Poly | .Callee | .Dense | .Bounds | .Present | .Epoch | .Room | .Checked
 }
 
 priv fn opt_barrier(op: OptOp) -> bool { op is .Generic | .Call }

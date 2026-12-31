@@ -26,6 +26,31 @@ priv fn opt_rewrite(mut g: OptGraph, link: [u32]) {
     }
 }
 
+/// Nested loops can form a cycle of forwarding phis even for a
+/// completely invariant register. Follow only phi operands; any other
+/// producer is a leaf, including a register reload after a call.
+priv fn opt_unique(g: OptGraph, link: [u32], id: u32) -> u32 {
+    let todo: Vec<u32> = [id]
+    let seen: Vec<u32> = []
+    let one = NIL
+    while !todo.is_empty() {
+        let v = todo.pop() ?? NIL
+        if seen.contains(v) { continue }
+        if seen.len() >= 64 { return NIL }
+        seen.push(v)
+        let n = g.nodes[v]
+        if n.op is .Phi {
+            for p in g.blocks[n.block].pred {
+                if g.blocks[p].rank != NIL { todo.push(opt_root(link,g.blocks[p].out[n.imm])) }
+            }
+        } else {
+            if one != NIL && one != v { return NIL }
+            one = v
+        }
+    }
+    one
+}
+
 /// Ignore self edges: an unchanged register in a loop often has a phi
 /// with inputs (initial, itself), not (initial, initial).
 priv fn opt_phis(mut g: OptGraph) {
@@ -44,6 +69,7 @@ priv fn opt_phis(mut g: OptGraph) {
                     if one != NIL && one != v { one = NIL; break }
                     one = v
                 }
+                if one == NIL { one = opt_unique(g,link,id) }
                 if one != NIL && opt_dom(g,g.nodes[one].block,b) && g.nodes[one].block != b {
                     link[id] = one
                     changed = true
@@ -126,8 +152,8 @@ priv fn opt_prior(g: OptGraph, joins: [u32], link: [u32], b: u32, at: u64, n: Op
     let block = b
     let j = at
     let kill = 0u32
-    let mask = if n.op is .Slot | .Holder | .Scope | .Element | .Input { 3u32 }
-        else if n.op is .Shape | .Epoch | .Dense | .Length | .Capacity { 1u32 } else { 0u32 }
+    let mask = if n.op is .Slot | .Holder | .Element | .Input { 3u32 }
+        else if n.op is .Shape | .Epoch | .Dense | .Length | .Capacity | .Scope { 1u32 } else { 0u32 }
     for _ in 0..128 {
         if j == 0 {
             if block == 0 { break }
@@ -171,6 +197,7 @@ priv fn opt_simplify(mut g: OptGraph) {
                 let a = g.nodes[n.x]
                 let rhs = if n.y == NIL { a } else { g.nodes[n.y] }
                 n = opt_fold(n,a,rhs)
+                if n.op is .Arithmetic && n.imm == 10 && rhs.op is .Constant && rhs.bits == INT_BITS { link[id] = n.x }
                 if n.op is .Present && a.present { link[id] = n.x }
                 if n.op is .Bounds && a.lo >= 0 && a.hi < rhs.lo { link[id] = n.x }
                 if (n.op is .Int | .Number) && a.op is .Box && n.rep == g.nodes[a.x].rep { link[id] = a.x }
@@ -247,14 +274,19 @@ priv fn opt_hoist(mut g: OptGraph) {
                 let id = g.blocks[b].code[j]
                 let n = g.nodes[id]
                 let movable = !n.dead && ((n.op is .Constant | .Int | .Number | .Shape | .Dense |
-                    .Length | .Capacity | .Present | .Bounds | .Callee) ||
-                    (kills == 0 && n.op is .Slot | .Scope | .Element))
+                    .Length | .Capacity | .Present | .Bounds | .Callee | .Scope | .Unbox) ||
+                    (kills == 0 && n.op is .Slot | .Element))
                 // Inline snapshots and calls stay together.
                 if n.state != NIL && g.states[n.state].parent != NIL { movable = false }
+                // The second operand is diagnostic only for unary guards.
+                if (n.op is .Int | .Number) && n.y != NIL && !opt_dom(g,g.nodes[n.y].block,p) {
+                    n.y = NIL
+                }
                 for v in [n.x,n.y,n.z] {
                     if v != NIL && !opt_dom(g,g.nodes[v].block,p) { movable = false }
                 }
                 if !movable { keep.push(id); continue }
+                g.nodes[id].y = n.y
                 if n.state != NIL { g.nodes[id].state = s }
                 g.nodes[id].block = p
                 g.blocks[p].code.push(id)
@@ -295,8 +327,11 @@ pub fn opt_optimize(mut g: OptGraph) {
     opt_simplify(mut g)
     opt_phis(mut g)
     opt_ranges(mut g)
+    opt_simplify(mut g)
     opt_hoist(mut g)
     opt_simplify(mut g)
+    opt_refine(mut g)
+    opt_pairs(mut g)
     opt_dead(mut g)
 }
 

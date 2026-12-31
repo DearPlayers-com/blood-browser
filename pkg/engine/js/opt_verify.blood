@@ -12,8 +12,10 @@ priv fn opt_types(g: OptGraph, n: OptNode) -> bool {
             (r is .Bool && (Value { bits:n.bits }).is_bool()) || (r is .F64 && (Value { bits:n.bits }).is_number())
         .Box => !(a is .Effect) && r is .Tagged
         .Unbox => a is .Tagged && (r is .I32 | .F64)
+        .IntPair => a is .Tagged && b is .Tagged && r is .I32
         .Int => a is .Tagged && r is .I32
         .Number => a is .Tagged && r is .F64
+        .Poly => a is .Tagged && r is .Tagged && n.imm < g.poly.len()
         .Shape | .Dense | .Callee => a is .Tagged && r is .Ref
         .Epoch | .Room | .Generic | .Call | .Enter => r is .Effect
         .Present => a is .Tagged && r is .Tagged
