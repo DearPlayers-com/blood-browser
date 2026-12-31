@@ -332,6 +332,11 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     loop {
         let ins = rt.code[pc]
         pc += 1
+        // The narrow move needs neither a third operand nor wide decoding.
+        if ins & 255 == MOV {
+            rt.stack[base + (ins >> 8 & 255)] = rt.stack[base + (ins >> 16 & 255)]
+            continue
+        }
         let op = ins & 127
         let a = (ins >> 8) & 255
         let b = (ins >> 16) & 255
@@ -363,11 +368,16 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             if x.is_int() && y.is_int() {
                 let left = x.as_int()
                 let right = y.as_int()
+                if k == 0 {
+                    let sum = left.to_i64() + right.to_i64()
+                    rt.stack[dst] = if sum.to_i32().to_i64() == sum { Value.int(sum.to_i32()) } else { Value.double(sum.to_f64()) }
+                    continue
+                }
                 result = match k {
-                    0 | 1 | 2 => {
+                    1 | 2 => {
                         let l = left.to_i64()
                         let r = right.to_i64()
-                        let n = if k == 0 { l + r } else if k == 1 { l - r } else { l * r }
+                        let n = if k == 1 { l - r } else { l * r }
                         if k == 2 && n == 0 && (left | right) < 0 { Value.double(-0.0) }
                         else if n.to_i32().to_i64() == n { Value.int(n.to_i32()) }
                         else { Value.double(n.to_f64()) }
@@ -825,38 +835,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     else { rt.heap[at] = rt.stack[dst].bits }
                     continue
                 }
-                let slot = if o.is_object() && rt.sites[c].holder != 0 &&
-                    rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
-                    if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
-                } else { cached_slot(mut rt, c, o, op == GET) }
-                if slot == NIL {
-                    if op == GET && rt.sites[c].key == js.sym.LENGTH {
-                        let n = typed_length_quick(rt, c, o)
-                        if !n.is_empty() { rt.stack[dst] = n; continue }
-                    }
-                    rt.frame_slots[fi].pc = pc
-                    let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
-                    if op == GET { rt.stack[dst] = v }
-                } else if slot != 0 {
-                    if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
-                } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
-                    rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
-                } else {
-                    rt.frame_slots[fi].pc = pc
-                    let k = rt.sites[c].key
-                    if op == GET {
-                        let v = rt.get(o, k)?
-                        rt.stack[dst] = v
-                    } else {
-                        let v = rt.stack[dst]
-                        let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
-                        assign_property(mut rt, o, k, v, rt.funcs[frame.func].strict)?
-                        if before != 0 && before != rt.shape_of(o.ix()) {
-                            cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
-                        }
-                    }
-                    fill_site(mut rt, c, o, op == GET)
-                }
+                property_miss(mut rt, frame, fi, pc, op, dst, c, o)?
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
                 rt.frame_slots[fi].pc = pc
@@ -865,7 +844,10 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let o = rt.stack[base + b]
                     let param = rt.sites[c].parameter.to_u32()
                     b = rt.sites[c].scratch.to_u32()
-                    let function = if o.is_object() && rt.sites[c].slot == DATA_SLOT && rt.sites[c].holder != 0 &&
+                    let function = if o.is_object() && rt.sites[c].inline_offset != 0 &&
+                        rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() {
+                        Value { bits: rt.heap[o.ix() + rt.sites[c].inline_offset] }
+                    } else if o.is_object() && rt.sites[c].slot == DATA_SLOT && rt.sites[c].holder != 0 &&
                         rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
                         Value { bits: rt.heap[rt.sites[c].holder] }
                     } else { method_lookup(mut rt, c, o)? }
@@ -1738,4 +1720,43 @@ priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
         pc = next
     }
     false
+}
+
+
+/// Outside the own-slot hit path. Publish pc only when entering JS or
+/// invoking a path that can throw, just as in dispatch.
+@inline(never)
+priv fn property_miss(mut rt: Runtime, frame: Frame, fi: u64, pc: u32, op: u32, dst: u32, c: u32, o: Value) fails { Throw } {
+    let slot = if o.is_object() && rt.sites[c].holder != 0 &&
+        rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
+        if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
+    } else { cached_slot(mut rt, c, o, op == GET) }
+    if slot == NIL {
+        if op == GET && rt.sites[c].key == js.sym.LENGTH {
+            let n = typed_length_quick(rt, c, o)
+            if !n.is_empty() { rt.stack[dst] = n; return }
+        }
+        rt.frame_slots[fi].pc = pc
+        let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
+        if op == GET { rt.stack[dst] = v }
+    } else if slot != 0 {
+        if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
+    } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
+        rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
+    } else {
+        rt.frame_slots[fi].pc = pc
+        let k = rt.sites[c].key
+        if op == GET {
+            let v = rt.get(o, k)?
+            rt.stack[dst] = v
+        } else {
+            let v = rt.stack[dst]
+            let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
+            assign_property(mut rt, o, k, v, rt.funcs[frame.func].strict)?
+            if before != 0 && before != rt.shape_of(o.ix()) {
+                cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
+            }
+        }
+        fill_site(mut rt, c, o, op == GET)
+    }
 }
