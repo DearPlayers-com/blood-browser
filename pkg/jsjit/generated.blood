@@ -19,10 +19,9 @@ pub layer RunGenerated.Off: RunGenerated {
     fn enter(code: GeneratedEntry) -> Option<u64> { .None }
 }
 
-pub layer RunGenerated.Page: RunGenerated needs { GeneratedABI, Native, std.sys.Env } {
+pub layer RunGenerated.Page(enabled: bool): RunGenerated needs { GeneratedABI, Native } {
     fn enter(code: GeneratedEntry) -> Option<u64> {
-        let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
-        if code.address == 0 || !(mode is "" | "1" | "trace") || Native.permitted() != 1 { return .None }
+        if code.address == 0 || !enabled || Native.permitted() != 1 { return .None }
         .Some(GeneratedABI.enter(code.address))
     }
 }
