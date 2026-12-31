@@ -861,3 +861,52 @@ test "the captured-bound backedge still polls and collects" {
     assert (try rt.eval_script("function spin(n){return (()=>{for(let i=0;i<n;i++)i=0})()}spin(2)", "loop")).is_err()
     assert rt.terminated
 }
+
+test "some tests a captured regexp only up to the first match" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let f = rt.eval_script("""
+        function make(re){return x=>re.test(x)}
+        let a=['one','TWO','three'], f=make(/two/i);
+        f('warm'); f
+    """, "some")?
+    let array = rt.eval_script("a", "array")?
+    rt.no_gc += 1
+    rt.refuel()
+    let fuel = rt.fuel
+    assert some_regexp(mut rt, array, 3, f) == TRUE
+    assert rt.fuel == fuel - 26
+    rt.host.tools.recording_coverage = true
+    assert some_regexp(mut rt, array, 3, f).is_empty()
+    rt.host.tools.recording_coverage = false
+    rt.no_gc -= 1
+    assert rt.to_text(rt.eval_script("RegExp.lastMatch", "match")?)? == "TWO"
+    verify_script("""
+        function any(a, re) { return a.some(x=>re.test(x)) }
+        let r = /ok/i, n=0, a=['no','Ok','ok'];
+        for (let i=0;i<50;i++) any(a,r);
+        let s=RegExp.lastMatch;
+        a[1]={toString(){n++; return 'miss'}};
+        s+=':'+any(a,r)+':'+n;
+        delete a[1];
+        Object.defineProperty(a,1,{get(){n++;throw 'stop'}});
+        try{any(a,r)}catch(e){s+=':'+e+':'+n}
+        r.exec = () => {n++;return null};
+        s+':'+any(['ok','ok'],r)+':'+n
+    """, "Ok:true:1:stop:2:false:4")?
+}
+
+test "some with captured regexp observes state, custom methods and coercion" {
+    verify_script("""
+        function some(r) { return ['a','b'].some(s=>r.test(s)) }
+        for (let i=0;i<50;i++) some(/c/);
+        let g=/a/g, y=/b/y, n=0, r=/a/;
+        let s=[some(g),g.lastIndex,some(g),g.lastIndex,some(y),y.lastIndex];
+        r.lastIndex={valueOf(){n++; return 0}};
+        s.push(some(r),n);
+        r.lastIndex=0;
+        r.test=()=>{n++;return false};
+        s.push(some(r),n);
+        s.join()
+    """, "true,1,false,0,true,1,true,1,false,3")?
+}

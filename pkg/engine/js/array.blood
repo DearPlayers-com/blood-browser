@@ -253,6 +253,11 @@ priv fn array_callback(mut rt: Runtime, o: Value, n: u64, id: u32, a: Args) -> V
     let acc = if a.argc >= 2 { receiver } else { EMPTY }
     let species = if id == 20 || id == 21 { array_species_ctor(mut rt, o)? } else { UNDEFINED }
     let dense = rt.class_of(o) == CLASS_ARRAY
+    if id == 22 && dense && n > 0 && n <= 16 && receiver.is_undefined() {
+        rt.poll()?
+        let answer = some_regexp(mut rt, o, n.to_u32(), f)
+        if !answer.is_empty() { return answer }
+    }
     let batch = dense && n >= 16 && n <= jsjit.BATCH && rt.host.jit.is_some() && rt.class_of(f) == CLASS_FUNCTION &&
         rt.funcs[rt.hidden(f, 0).ix()].batch != 0
     // A private output needs holes only on fallback. No species code

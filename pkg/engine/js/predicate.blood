@@ -73,11 +73,7 @@ priv fn string_intrinsic(rt: Runtime, site: u32) -> u8 {
 priv fn predicate_value(mut rt: Runtime, plan: Predicate, f: Value, value: Value) -> Value {
     // Two ticks for the callback, a call step and native tick per method.
     let fuel: i32 = if plan.fold == NIL { 13 } else { 18 }
-    if rt.fuel <= fuel || rt.terminated || rt.out_of_memory || rt.live_bytes+rt.debt > rt.heap_limit ||
-        rt.depth+1 >= rt.max_depth || rt.frames.len() >= 16384 ||
-        rt.recursion_guard && (rt.depth+1 >= rt.native_limit || rt.frames.len() >= 16000) ||
-        rt.top.to_u64()+5+rt.funcs[plan.number].regs.to_u64() > rt.max_stack ||
-        rt.gc_due || rt.full_due || rt.gc_stress || rt.open || rt.no_gc == 0 { return EMPTY }
+    if !predicate_budget(rt, plan.number, fuel) { return EMPTY }
     let method = string_intrinsic(rt, plan.method)
     if !(method is Q_INCLUDES | Q_STARTS) { return EMPTY }
     let fold = if plan.fold == NIL { 0u8 } else { string_intrinsic(rt, plan.fold) }
@@ -117,4 +113,53 @@ priv fn predicate_value(mut rt: Runtime, plan: Predicate, f: Value, value: Value
     record_hit(mut rt, plan.number)
     jsjit.stat_add(mut rt.host.jit_stats, jsjit.STAT_FUSED, 1)
     Value.bool(hit)
+}
+
+/// Array.some with an already compiled x => re.test(x). Only failed
+/// tests may be replayed: no statics change until the first success,
+/// which also ends the iteration. Never keep a slot across user code.
+priv fn some_regexp(mut rt: Runtime, array: Value, count: u32, f: Value) -> Value {
+    if rt.class_of(f) != CLASS_FUNCTION { return EMPTY }
+    let n = rt.hidden(f, 0).ix()
+    let info = rt.funcs[n]
+    if info.prefix != 1 || info.end - info.start != 4 || rt.units[info.unit].realm != rt.realm { return EMPTY }
+    let load = rt.code[info.start+1]
+    let call = rt.code[info.start+2]
+    let receiver = (load >> 8) & 255
+    if load & 255 != SCOPED || receiver < 6 || (call & 0xFFFFFF) != (INVOKE | (receiver << 16)) ||
+        rt.code[info.start+3] != RET { return EMPTY }
+    let site = info.first_site + (call >> 24)
+    if rt.sites[site].parameter != 6 { return EMPTY }
+    // apply and execute tick (4 each), INVOKE (1) and quick_rx (4).
+    if !predicate_budget(rt, n, count.to_i32()*13) || rt.host.tools.recording_coverage { return EMPTY }
+    let h = rt.heap[array.ix()]
+    if h & HF_LAZY != 0 || rt.shapes[h.to_u32()].flags & SF_INDEXES != 0 { return EMPTY }
+    let list = rt.elems(array.ix())
+    if count > rt.list_cap(list) { return EMPTY }
+    let env = scope_out(rt, rt.hidden(f, 1), (load >> 16) & 255)
+    let re = rt.val(env_slot(rt, env, load >> 24))
+    if rt.class_of(re) != CLASS_REGEXP || rx_cached_slot(rt, re) == RX_KEPT { return EMPTY }
+    let slot = regex_test_slot(mut rt, re, site)
+    if slot == RX_KEPT { return EMPTY }
+    let caps: [i64; 20] = [-1; 20]
+    for i in 0u32..count {
+        let v = rt.list_get(list, i)
+        if !v.is_string() || rt.heap[v.ix()] & (HF_WIDE | HF_ROPE) != 0 || rt.str_len(v) > 1024 { return EMPTY }
+        let c = rt.chars(v)
+        if rt.regexp_cache.programs[slot].program.exec_linear_latin(rt.narrow(c), 0, false, mut caps) {
+            rx_statics_lazy(mut rt, rt.regexp_cache.programs[slot].program.group_count, v, caps, rt.hidden(re, 3))
+            rt.fuel -= (i+1).to_i32()*13
+            return TRUE
+        }
+    }
+    rt.fuel -= count.to_i32()*13
+    FALSE
+}
+
+priv fn predicate_budget(rt: Runtime, number: u32, fuel: i32) -> bool {
+    !(rt.fuel <= fuel || rt.terminated || rt.out_of_memory || rt.live_bytes+rt.debt > rt.heap_limit ||
+        rt.depth+1 >= rt.max_depth || rt.frames.len() >= 16384 ||
+        rt.recursion_guard && (rt.depth+1 >= rt.native_limit || rt.frames.len() >= 16000) ||
+        rt.top.to_u64()+5+rt.funcs[number].regs.to_u64() > rt.max_stack ||
+        rt.gc_due || rt.full_due || rt.gc_stress || rt.open || rt.no_gc == 0)
 }
