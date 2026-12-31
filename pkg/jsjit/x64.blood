@@ -94,3 +94,11 @@ pub fn X64.reserve_plan(mut m:X64, words:u64) {
     m.referenced = Vec.with_capacity(words*5)
     m.patches = Vec.with_capacity(words*6)
 }
+
+/// Profile-only boundary clock. Preserve the result and heap base.
+/// LFENCE; RDTSC; combine EDX:EAX and save into the control slice.
+pub fn X64.stamp(mut m:X64,offset:u32) {
+    m.emit([0x50,0x52,0x0f,0xae,0xe8,0x0f,0x31,0x48,0xc1,0xe2,32,0x48,0x09,0xd0,0x49,0x89,0x81])
+    m.word(offset)
+    m.emit([0x5a,0x58])
+}

@@ -5,6 +5,7 @@ priv shareable extern service Enter {
 }
 
 priv layer Generated(on:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+    fn profiling() -> bool { false }
     fn enabled() -> bool { on }
     fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
     fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }

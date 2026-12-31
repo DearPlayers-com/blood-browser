@@ -430,7 +430,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     2
 }
 
-pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
+pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false) -> Baseline {
     let m = jsjit.X64.new()
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
     m.reserve_plan((f.end-f.start).to_u64())
@@ -467,6 +467,7 @@ pub fn baseline_compile(rt:Runtime, f:Func) -> Baseline {
         m.bind(shared+reason)
         m.emit([0x48,0xc1,0xe0,32,0x4c,0x09,0xc0])
         if reason != 0 { m.emit([0x48,0x0d]); m.word(reason<<24) }
+        if profile { m.stamp(288) }
         m.bytes.push(0xc3)
     }
     if !m.resolve() { return Baseline {} }

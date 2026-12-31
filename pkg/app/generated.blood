@@ -4,7 +4,8 @@ priv shareable extern service Enter {
     @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
 }
 
-priv layer Generated(on:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+priv layer Generated(on:bool,profile:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+    fn profiling() -> bool { profile }
     fn enabled() -> bool { on }
     fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
     fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }

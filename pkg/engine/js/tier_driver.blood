@@ -5,18 +5,32 @@ namespace js
 /// call and edge heat; mapping ownership pairs.
 pub fn init_tier(mut rt:Runtime) {
     if !rt.tier.is_empty() { return }
-    rt.tier.push(Vec.filled<u64>(36,0))
+    rt.tier.push(Vec.filled<u64>(44,0))
     for _ in 0..4 { rt.tier.push([]) }
 }
 
 priv fn publish_stubs(mut cache:Vec<Vec<u64>>) -> bool needs { jsjit.RunGenerated } {
     let m = jsjit.X64.new()
+    let profile = jsjit.RunGenerated.profiling()
+    if profile { m.stamp(296) }
     // rdi = stack + 8*base; jmp [control+96]
     m.emit([0x49,0x8b,0x41,88,0x48,0x8d,0x3c,0xc7,0x41,0xff,0x61,96])
     let call_at = m.bytes.len()
     m.native_stub()
+    if profile {
+        // Both template failure exits end with a single RET.
+        m.bytes.truncate(m.bytes.len()-1)
+        m.stamp(288)
+        m.bytes.push(0xc3)
+    }
     let ret_at = m.bytes.len()
     m.return_stub()
+    if profile {
+        // Both template failure exits end with a single RET.
+        m.bytes.truncate(m.bytes.len()-1)
+        m.stamp(288)
+        m.bytes.push(0xc3)
+    }
     let p = jsjit.RunGenerated.publish(m.bytes)
     if p == 0 { return false }
     cache[0][32] = p
@@ -41,11 +55,12 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     let f = rt.funcs[n]
     if rt.tier[0][29] >= 8_388_608 { return }
     let start = std.perf.now_ns()
-    let plan = baseline_compile(rt,f)
+    let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling())
     rt.tier[0][30] += std.perf.now_ns()-start
     if plan.instructions == 0 { return }
     let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
     if p == 0 { return }
+    rt.tier[0][38] += 1
     rt.tier[4].push(p)
     rt.tier[4].push(plan.asm64.bytes.len())
     rt.tier[0][29] += plan.asm64.bytes.len()
@@ -85,11 +100,18 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 
 
 pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
-    if rt.tier[0][27] == 0 && rt.tier[0][0] != 0 {
-        while rt.host.jit_stats.len() < 12 { rt.host.jit_stats.push(0) }
+    if rt.tier[0][27] == 0 {
+        while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
         rt.host.jit_stats[9] += rt.tier[0][0]
         rt.host.jit_stats[10] += rt.tier[0][9]
         rt.host.jit_stats[11] += rt.tier[0][30]
+        rt.host.jit_stats[12] += rt.tier[0][38]
+        rt.host.jit_stats[13] += rt.tier[0][29]
+        rt.host.jit_stats[14] += rt.tier[0][31]
+        rt.host.jit_stats[15] += rt.tier[0][39]
+        for j in 0..5 { rt.host.jit_stats[16+j] += rt.tier[0][20+j] }
+        rt.host.jit_stats[21] += rt.tier[0][40]
+        rt.host.jit_stats[22] += rt.tier[0][25]
     }
     release_cache(rt.tier)
     rt.tier.clear()
@@ -108,6 +130,9 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
     let realm = rt.tier[0][28].to_u32()
     let hot_edge = true
     let sampled = 0u64
+    let profiling = jsjit.RunGenerated.profiling()
+    let last = 0u64
+    let stamp = 0u64
     loop {
         let depth = rt.frames.len()
         let frame = rt.frames[depth-1]
@@ -126,6 +151,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let ptr = if eligible && pc < rt.tier[2].len() { rt.tier[2][pc] } else { 0u64 }
         let v = js.EMPTY
         if ptr == 0 {
+            stamp = 0
             rt.tier[0][25] += 1
             v = dispatch_mode<u8>(mut rt,entry)?
         } else {
@@ -134,6 +160,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
             let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
             let control = std.mem.replace(mut rt.tier[0],[])
+            control[39] += 1
             control[3] = depth-entry
             control[4] = rt.top.to_u64()
             control[5] = limit
@@ -162,6 +189,18 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             }
             let reason = (packet>>24)&255
             rt.tier[0][20+reason] += 1
+            if profiling {
+                let started = rt.tier[0][37]
+                if stamp != 0 && started >= stamp {
+                    rt.host.jit_stats[last+2] += 1
+                    rt.host.jit_stats[last+3] += started-stamp
+                }
+                let at = (packet>>32).to_u32()
+                let op = decode_base(rt,at).op
+                last = profile_bucket(mut rt.host.jit_stats,at,op,reason)
+                rt.host.jit_stats[last+1] += 1
+                stamp = rt.tier[0][36]
+            }
             rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
@@ -177,3 +216,20 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
     js.UNDEFINED
 }
 
+
+/// Bounded, open-addressed site profile. Overflow bucket is explicit.
+/// Each tuple is key, exits, paired re-entries, inclusive TSC ticks.
+priv fn profile_bucket(mut stats:Vec<u64>,pc:u32,op:u32,reason:u64) -> u64 {
+    if stats.len() < 24+4097*4 {
+        while stats.len() < 24+4097*4 { stats.push(0) }
+    }
+    let key = (pc.to_u64()<<16) | (op.to_u64()<<8) | (reason+1)
+    let h = pc.to_u64()*2654435761 + reason*131
+    for probe in 0..32 {
+        let i = 24+((h+probe)&4095)*4
+        if stats[i] == 0 || stats[i] == key { stats[i] = key; return i }
+    }
+    let overflow = 24u64+4096*4
+    stats[overflow] = 0xffff_ffff_ffff
+    overflow
+}
