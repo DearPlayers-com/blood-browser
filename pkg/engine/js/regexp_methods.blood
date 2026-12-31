@@ -11,28 +11,9 @@ priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Val
     // Only objects participate in the symbol protocol. Do not box primitives
     // here: even looking up an inherited getter is observable.
     if x.is_object() {
-        if id == 23 && o.is_string() && y.is_string() && rt.class_of(x) == CLASS_REGEXP &&
-            rt.shapes[rt.shape_of(x.ix())].count == 1 && rt.shapes[rt.shape_of(x.ix())].proto == rt.proto(P_REGEXP).ix() {
-            // Fast path when RegExp.prototype[Symbol.replace] is untouched and receiver+rep are strings.
-            let proto = rt.proto(P_REGEXP).ix()
-            let pshape = rt.shape_of(proto)
-            let pos = rt.find_prop(pshape, js.sym.AT_REPLACE)
-            if pos != NIL {
-                let pr = rt.prop_at(pshape, pos)
-                if pr.flags & ACCESSOR == 0 {
-                    let f = rt.val(rt.slot_at(proto, pshape, pr.slot))
-                    let m = rt.heap[rt.proto(F_REGEXP).ix() + 2] & 4095
-                    if rt.class_of(f) == CLASS_NATIVE && (rt.heap[f.ix() + 2] >> 40) == rt.realm.to_u64() &&
-                        (rt.heap[f.ix() + 2] & 0xFFF_FFFF) == (m | (13 << 12)) {
-                        if ordinary_exec(rt, x) && plain_flags(mut rt, x) is .Some(fl) {
-                            let global = rx_has(mut rt, fl, 'g')
-                            let unicode = rx_unicode(mut rt, fl)
-                            let fast_rep = rx_replace_fast_plain(mut rt, x, o, y, global, unicode)?
-                            if !fast_rep.is_empty() { return fast_rep }
-                        }
-                    }
-                }
-            }
+        if o.is_string() && id != 22 && ordinary_exec(rt, x) {
+            let direct = rx_string_intrinsic(mut rt, id, key, o, x, y)?
+            if !direct.is_empty() { return direct }
         }
         if (id == 21 || id == 25) && rt.is_regexp(x)? {
             let f = rt.get(x, js.sym.FLAGS)?
@@ -55,6 +36,87 @@ priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Val
     if id == 24 { return rx_plain_split(mut rt, text, x, y)? }
     let needle = rt.to_string(x)?
     rx_plain_replace(mut rt, text, needle, y, id == 25)?
+}
+
+/// A live data property, not merely the shape: writes can replace the
+/// function without changing the layout.
+priv fn rx_original(rt: Runtime, key: Key, id: u64) -> bool {
+    let proto = rt.proto(P_REGEXP).ix()
+    let shape = rt.shape_of(proto)
+    let pos = rt.find_prop(shape, key)
+    if pos == NIL { return false }
+    let p = rt.prop_at(shape, pos)
+    if p.flags & ACCESSOR != 0 { return false }
+    let f = rt.val(rt.slot_at(proto, shape, p.slot))
+    let m = rt.heap[rt.proto(F_REGEXP).ix() + 2] & 4095
+    rt.class_of(f) == CLASS_NATIVE && (rt.heap[f.ix() + 2] >> 40) == rt.realm.to_u64()
+        && (rt.heap[f.ix() + 2] & 0xFFF_FFFF) == (m | (id << 12))
+}
+
+/// Only clone an intrinsic RegExp when neither species lookup nor the
+/// constructor's IsRegExp can enter script.
+priv fn rx_plain_species(rt: Runtime) -> bool {
+    let ctor = rt.proto(F_REGEXP)
+    let proto = rt.proto(P_REGEXP).ix()
+    let shape = rt.shape_of(proto)
+    let pos = rt.find_prop(shape, js.sym.CONSTRUCTOR)
+    if pos == NIL || rt.heap[ctor.ix()] & HF_LAZY != 0 { return false }
+    let p = rt.prop_at(shape, pos)
+    if p.flags & ACCESSOR != 0 || rt.val(rt.slot_at(proto, shape, p.slot)) != ctor { return false }
+    let cs = rt.shape_of(ctor.ix())
+    let i = rt.find_prop(cs, js.sym.AT_SPECIES)
+    if i == NIL { return false }
+    let prop = rt.prop_at(cs, i)
+    if prop.flags & ACCESSOR == 0 { return false }
+    let getter = Value { bits: rt.heap[rt.heap[rt.slot_at(ctor.ix(), cs, prop.slot)].to_u32() + 1] }
+    let m = rt.heap[ctor.ix() + 2] & 4095
+    rt.class_of(getter) == CLASS_NATIVE && (rt.heap[getter.ix() + 2] >> 40) == rt.realm.to_u64()
+        && (rt.heap[getter.ix() + 2] & 0xFFF_FFFF) == (m | (8 << 12))
+}
+
+priv fn rx_string_intrinsic(mut rt: Runtime, id: u32, key: Key, text: Value, re: Value, arg: Value) -> Value fails { Throw } {
+    // Leave room for the symbol method, constructor/getters and exec.
+    if rt.depth + 4 >= rt.max_depth || (rt.recursion_guard && rt.depth + 4 >= rt.native_limit)
+        || rt.top.to_u64() + 16 > rt.max_stack { return EMPTY }
+    if (id == 23 || id == 25) && !arg.is_string() { return EMPTY }
+    if id == 24 && !arg.is_undefined() { return EMPTY }
+    if !rx_original(rt, key, if id == 25 { 13 } else { id.to_u64() - 10 }) { return EMPTY }
+    if (id == 21 || id == 24 || id == 25) && !rx_original(rt, js.sym.AT_MATCH, 10) { return EMPTY }
+    let .Some(flags) = plain_flags(mut rt, re) else { return EMPTY }
+    let global = rx_has(mut rt, flags, 'g')
+    if id != 24 && id != 23 && !global { return EMPTY }
+    if id == 23 || id == 25 {
+        return rx_replace_fast_plain(mut rt, re, text, arg, global, rx_unicode(mut rt, flags))?
+    }
+    let shape = rt.shape_of(re.ix())
+    let p = rt.prop_at(shape, 0)
+    if p.flags & ACCESSOR != 0 { return EMPTY }
+    let last = rt.slot_at(re.ix(), shape, p.slot)
+    if id == 20 && p.flags & WRITABLE == 0 { return EMPTY }
+    if id != 20 && !rx_plain_species(rt) { return EMPTY }
+    let slot = rx_cached_slot(rt, re)
+    if slot == RX_KEPT { slot = rx_compile(mut rt, re, rt.hidden(re, 0), flags)? }
+    if id == 21 {
+        let index = rt.val(last)
+        if !index.is_int() || index.as_int() < 0 { return EMPTY }
+        // Independent lastIndex. Revalidate exec on each iterator step.
+        let clone = regexp_literal(mut rt, rt.hidden(re, 0), flags)
+        rt.set_hidden(clone, 2, rt.hidden(re, 2))
+        rt.set_val(clone.ix() + 6, index)
+        return rt.new_state_object(rt.proto(P_REGEXP_STRING_ITERATOR), STATE_REGEXP_ITERATOR,
+            [clone, text, TRUE, Value.bool(rx_unicode(mut rt, flags)), FALSE])
+    }
+    if !rt.regexp_cache.programs[slot].program.linear { return EMPTY }
+    let c = rt.chars(text)
+    if c.wide { return EMPTY }
+    if id == 20 {
+        rt.set_val(last, Value.int(0))
+        return rx_collect(mut rt, slot, re, text, UNDEFINED, true)?
+    }
+    // A nonempty Latin-1 split runs entirely with explicit sticky
+    // positions. No need to construct and compile a second /y pattern.
+    if c.len == 0 || rt.hidden(re, 3) != rt.proto(F_REGEXP) { return EMPTY }
+    rx_split(mut rt, re, text, false, std.u32.MAX, true)?
 }
 
 priv fn rx_unicode(mut rt: Runtime, flags: Value) -> bool {
