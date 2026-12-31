@@ -12,7 +12,7 @@ pub fn iter_pair(mut rt: js.Runtime, k: js.Value, v: js.Value) {
 }
 pub fn iter_done(mut rt: js.Runtime) { rt.ret = js.EMPTY }
 
-priv fn pair(mut rt: js.Runtime, row: u32, owner: js.Value, pos: u32) -> bool fails { js.Throw } {
+priv fn pair(mut rt: js.Runtime, row: u32, owner: js.Value, pos: u32) -> bool needs { jsjit.RunGenerated } fails { js.Throw } {
     let id = web.PAIR_ITERS[row].native
     let top = rt.top
     defer { rt.top = top }
