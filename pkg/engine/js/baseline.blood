@@ -252,6 +252,35 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
         else { return 1 }
         return 3
+    } else if op == AS_NUM && b < f.regs {
+        m.slot(true,0,b)
+        check_tag(mut m,false,TAG_INT)
+        m.jump(7,miss)
+        if a != b { m.slot(false,0,a) }
+    } else if op == UPDATE && b < f.regs {
+        m.slot(true,0,b)
+        check_tag(mut m,false,TAG_INT)
+        m.jump(5,miss)
+        m.emit([0xff,if c == 0 { 0xc0 } else { 0xc8 }])
+        m.jump(0,miss)
+        box_int(mut m,a)
+    } else if op == JFCMP && c == NIL && b >= f.start && b < f.end {
+        // Loose equality with null also includes document.all.
+        m.slot(true,0,a)
+        if d.extra < 14 {
+            let primitive = m.label()
+            check_tag(mut m,false,TAG_OBJECT)
+            m.jump(5,primitive)
+            m.emit([0x89,0xc0])
+            bounded(mut m,miss)
+            m.emit([0x80,0x7c,0xc2,4,CLASS_HOST_ALL])
+            m.jump(4,miss)
+            m.bind(primitive)
+            m.emit([0x48,0x83,0xc8,1])
+        }
+        m.imm(6,NULL.bits)
+        m.emit([0x48,0x39,0xf0])
+        m.jump(if d.extra&1 == 0 { 5 } else { 4 },target)
     } else if (op >= BIN && op < UN) || op == JFCMP {
         let branch = op == JFCMP
         let k = if branch { d.extra } else { op-BIN }
@@ -369,7 +398,11 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
         let y = operand(rt,base,c)
         let v = binary(mut rt,op-BIN,x,y)?
         rt.stack[dst] = v
-    } else if op == JFCMP && c != NIL {
+    } else if op == JFCMP && c == NIL {
+        let v = rt.stack[dst]
+        let equal = if d.extra >= 14 { v.is_null() } else { v.is_nullish() || rt.class_of(v) == CLASS_HOST_ALL }
+        if equal == (d.extra&1 != 0) { rt.frames[0].pc = b }
+    } else if op == JFCMP {
         let x = rt.stack[dst]
         let y = operand(rt,base,c)
         if binary(mut rt,d.extra,x,y)? == FALSE { rt.frames[0].pc = b }
@@ -405,6 +438,27 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
         rt.handlers.push(Handler { frame:0, pc:b, env, dst, cleanup:op == FINALLY })
     } else if op == END_TRY {
         if !rt.handlers.is_empty() { rt.handlers.truncate(rt.handlers.len()-1) }
+    } else if op == NEXT && c == 0 {
+        // Same guarded iterator step as dispatch; no result-object allocation.
+        let state = rt.stack[base+b]
+        let it = rt.hidden(state,1)
+        if rt.hidden(state,2) == rt.intrinsics[rt.realm*INTRINSICS+F_ARRAY_ITERATOR_NEXT] &&
+            rt.is_state(it,STATE_ARRAY_ITERATOR) && rt.heap[it.ix()+5] == 3 {
+            let obj = rt.hidden(it,1)
+            let index = rt.hidden(it,2)
+            if rt.class_of(obj) == CLASS_ARRAY && index.is_int() {
+                let list = rt.elems(obj.ix())
+                if index.ix() < rt.heap[list].to_u32() {
+                    let v = rt.val(list+1+index.ix())
+                    if !v.is_empty() {
+                        rt.set_hidden(it,2,Value.uint(index.ix().to_u64()+1))
+                        rt.stack[dst] = v
+                        return EMPTY
+                    }
+                }
+            }
+        }
+        slow_op(mut rt,frame,op,dst,b,c)?
     } else if op == INDEX || op == SETINDEX || op == ITER || op == NEXT || op == CLOSE_ITER ||
         op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
         slow_op(mut rt,frame,op,dst,b,c)?
