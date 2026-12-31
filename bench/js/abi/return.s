@@ -10,7 +10,24 @@ dec rax
 imul rax,rax,56
 add rax,[rsp+16]
 cmp DWORD PTR [rax+32],0
+je flags_ok
+cmp DWORD PTR [rax+32],2
 jne fail
+# Only a profiled ordinary constructor, never derived.
+mov r10d,[rax+20]
+shl r10,3
+add r10,3
+cmp r10,[rsp+40]
+jae fail
+mov r11,[rsp+32]
+cmp QWORD PTR [r11+r10*8],0
+je fail
+mov r10,rsi
+shr r10,48
+cmp r10d,0xfffb
+je flags_ok
+mov rsi,[rdi+16]
+flags_ok:
 mov r10d,[rax+8]
 cmp r10,[r9+48]
 jne fail

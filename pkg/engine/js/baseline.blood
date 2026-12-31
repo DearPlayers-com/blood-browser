@@ -297,7 +297,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     } else if op == LOAD && (b | (c<<8)) < rt.consts.len() {
         m.imm(0,rt.consts[b | (c<<8)].bits)
         m.slot(false,0,a)
-    } else if op == CALL || op == BARE_CALL || op == INVOKE {
+    } else if op == CALL || op == BARE_CALL || op == INVOKE || op == NEW {
         return native_site(mut m,rt,f,pc,d,miss)
     } else if op == RET {
         m.slot(true,6,a)
@@ -576,7 +576,7 @@ priv fn native_site(mut m:jsjit.X64,rt:Runtime,f:Func,pc:u32,d:BaselineOp,miss:u
     if argc > 255 || window+2+argc > f.regs { return 1 }
     let tail = f.strict && tail_return(rt.code,d.next,d.a)
     m.emit([0x41,0xc7,0x41,64])
-    m.word(if tail { 1 } else { 0 })
+    m.word(if d.op == NEW { 2 } else if tail { 1 } else { 0 })
     m.emit([0x41,0xba])
     m.word(window | (d.a<<8) | (argc<<16) | (parameter<<24))
     m.emit([0x41,0xbb])

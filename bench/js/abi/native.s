@@ -25,12 +25,12 @@ cmp BYTE PTR [rdx+rbx*8+4],18
 jne fail
 mov r13d,[rdx+rbx*8+16]
 mov r14,r13
-shl r14,2
-add r14,3
+shl r14,3
+add r14,7
 cmp r14,[rsp+88]
 jae fail
 mov r14,r13
-shl r14,5
+shl r14,6
 add r14,[rsp+80]
 cmp DWORD PTR [r14+20],0
 je fail
@@ -41,6 +41,30 @@ mov r15d,[r14+4]
 add r15,[r9+32]
 cmp r15,[r9+40]
 ja fail
+cmp DWORD PTR [r9+64],2
+jne plain
+# NEW: an ordinary constructor with a guarded own data prototype.
+# Reload the spill pointer (it can move independently of the shape).
+cmp QWORD PTR [r14+24],0
+je fail
+mov r15d,[rdx+rbx*8]
+cmp r15,[r14+24]
+jne fail
+mov r15d,[rdx+rbx*8+12]
+add r15,[r14+32]
+cmp r15,rcx
+jae fail
+mov r15,[rdx+r15*8]
+cmp r15,[r14+40]
+jne fail
+mov r15,[r9+144]
+add r15,6
+cmp r15,[r9+152]
+ja fail
+cmp r15,rcx
+ja fail
+jmp receiver
+plain:
 cmp DWORD PTR [r14+20],1
 je receiver
 cmp DWORD PTR [r14+20],3
@@ -70,8 +94,8 @@ mov rbp,[rsp+96]
 mov rbp,[rbp+r12*8]
 test rbp,rbp
 jz fail
-cmp DWORD PTR [r9+64],0
-je normal
+cmp DWORD PTR [r9+64],1
+jne normal
 # Require a normal frame without handlers and no tail window already.
 push rbp
 mov rbp,[r9+24]
@@ -119,6 +143,26 @@ sub r11d,[rbp-40]
 lea r11,[rdi+r11*8]
 mov [r11],r12
 mov [r11+32],r12
+cmp DWORD PTR [r9+64],2
+jne initialized
+# All guards complete. Allocate as new_cell for a six-word object.
+mov rsi,[r9+144]
+add QWORD PTR [r9+144],6
+mov r13,[r14+48]
+mov [rdx+rsi*8],r13
+mov QWORD PTR [rdx+rsi*8+8],0
+mov [rdx+rsi*8+16],r12
+mov [rdx+rsi*8+24],r12
+mov [rdx+rsi*8+32],r12
+mov [rdx+rsi*8+40],r12
+movabs r13,0xfffb000000000000
+or rsi,r13
+mov [r11+32],rax
+mov [rbp+40],rax
+mov DWORD PTR [rbp+32],2
+mov r13d,[r9+120]
+mov [rbp+48],r13d
+initialized:
 mov [r11+24],rax
 mov [r11+16],rsi
 mov r13,[rdx+rbx*8+24]
@@ -155,8 +199,8 @@ mov r12,[r13+r15*8+16]
 mov [r11+r15*8+40],r12
 jnz again
 enter:
-cmp DWORD PTR [r9+64],0
-je pushed
+cmp DWORD PTR [r9+64],1
+jne pushed
 # Move arguments and the initialized prefix down into our own frame.
 # Destinations are below sources. No borrowed caller args overwritten.
 mov r12d,[rbp+28]
