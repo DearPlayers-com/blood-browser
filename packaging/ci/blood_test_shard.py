@@ -48,6 +48,19 @@ def plan(rows, heavy_count, light_count):
     if heavy_count > 1 and app_count and 0 < transfer <= len(lanes[1]) // 10:
         lanes[1] = lanes[0][app_count:] + lanes[1]
         lanes[0] = lanes[0][:app_count]
+    # Avoid compiling another web test batch on the paint-heavy last
+    # runner. Only move a contiguous prefix to existing web-only lanes.
+    if heavy_count == 5:
+        web = {row["name"] for row in rows if row["file"].startswith("pkg/engine/web/")}
+        middle = lanes[1:4]
+        last = lanes[4]
+        cut = next((i for i, name in enumerate(last) if name not in web), len(last))
+        if (0 < cut <= len(last) // 2 and web.isdisjoint(last[cut:])
+                and all(name in web for lane in middle for name in lane)):
+            balanced = split(sum(middle, []) + last[:cut], 3)
+            if all(len(new) * 5 <= len(old) * 6 for old, new in zip(middle, balanced)):
+                lanes[1:4] = balanced
+                lanes[4] = last[cut:]
     return lanes + split(light, light_count)
 
 

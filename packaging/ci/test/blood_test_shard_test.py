@@ -45,6 +45,26 @@ class ShardTest(unittest.TestCase):
         rows += [{"file": "pkg/engine/web/new.blood", "name": f"z{i}"} for i in range(3)]
         self.assertEqual([len(lane) for lane in plan(rows, 3, 1)], [11, 11, 11, 1])
 
+    def test_web_prefix_moves_only_between_eligible_lanes(self):
+        def rows(folder, count):
+            return [{"file": f"pkg/{folder}/new.blood", "name": f"{folder}{i:02}"}
+                    for i in range(count)]
+
+        light = rows("css", 2)
+        for app, web, paint, sizes in [
+            (10, 34, 6, [10, 11, 11, 12, 6]),
+            (11, 33, 6, [10] * 5),  # non-web test in lane 2
+            (10, 36, 4, [10] * 5),  # too little left on lane 5
+            (10, 30, 10, [10] * 5),  # no web prefix
+            (10, 40, 0, [10] * 5),  # no non-web tail
+            (4, 14, 2, [4] * 5),  # rounding would grow a lane by 25%
+        ]:
+            with self.subTest(app=app, web=web, paint=paint):
+                heavy = rows("app", app) + rows("engine/web", web) + rows("paint", paint)
+                lanes = plan(reversed(heavy + light), 5, 2)
+                self.assertEqual(list(map(len, lanes)), sizes + [1, 1])
+                self.assertEqual(sum(lanes, []), [row["name"] for row in heavy + light])
+
     def test_splits_heavy_and_light_pools_independently(self):
         rows = [{"file": "pkg/paint/suite.blood", "name": f"paint{i}"} for i in range(5)]
         rows += [{"file": "pkg/css/suite.blood", "name": f"css{i}"} for i in range(9)]
