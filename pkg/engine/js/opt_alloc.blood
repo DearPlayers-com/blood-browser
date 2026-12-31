@@ -1,0 +1,94 @@
+namespace js
+
+/// Locations: architectural GP number, 16+XMM number, 32+spill index.
+/// Inputs stay in immutable VM slots until an exit. Constants rematerialize.
+/// RAX, RSI, R10, R11 and XMM0/1 are the parallel-copy/emitter scratch set.
+pub struct OptAlloc {
+    pub loc: Vec<u32>
+    pub last: Vec<u32>
+    pub spill: u32 = 0
+    pub saved: u32 = 0
+}
+
+priv fn opt_use(mut end: Vec<u32>, id: u32, at: u32) {
+    if id != NIL && end[id] < at { end[id] = at }
+}
+
+/// All phi definitions in a block are simultaneous. The incoming uses
+/// belong to predecessor ends, not to the start of the destination.
+/// Include the complete chain of exit recipes even on infrequent edges.
+pub fn opt_allocate(g: OptGraph) -> OptAlloc {
+    let count = g.nodes.len()
+    let def = Vec.filled(count,NIL)
+    let end = Vec.filled(count,0u32)
+    let first = Vec.filled(g.blocks.len(),0u32)
+    let last = Vec.filled(g.blocks.len(),0u32)
+    let schedule: Vec<u32> = []
+    let pos = 1u32
+    for b in g.order {
+        first[b] = pos
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead { continue }
+            if !(n.op is .Phi) { pos += 1 }
+            def[id] = pos
+            schedule.push(id)
+            for x in [n.x,n.y,n.z] { opt_use(mut end,x,pos) }
+            let s = n.state
+            while s != NIL {
+                for x in g.states[s].regs { opt_use(mut end,x,pos) }
+                s = g.states[s].parent
+            }
+        }
+        pos += 1
+        last[b] = pos
+        pos += 1
+    }
+    for b in g.order {
+        for id in g.blocks[b].code {
+            let n = g.nodes[id]
+            if n.dead || !(n.op is .Phi) { continue }
+            for p in g.blocks[b].pred {
+                if g.blocks[p].rank != NIL { opt_use(mut end,g.blocks[p].out[n.imm],last[p]) }
+            }
+        }
+    }
+    // A definition above a header, used within the loop, is live all
+    // the way round the backedge, including nested loops and OSR paths.
+    for b in g.order {
+        for h in [g.blocks[b].next,g.blocks[b].taken] {
+            if h == NIL || first[h] > first[b] { continue }
+            for id in schedule {
+                if def[id] < first[h] && end[id] >= first[h] { opt_use(mut end,id,last[b]) }
+            }
+        }
+    }
+    let out = OptAlloc { loc:Vec.filled(count,NIL), last:move end }
+    let busy = Vec.filled(32,0u32)
+    for id in schedule {
+        let n = g.nodes[id]
+        if n.rep is .Effect || n.op is .Constant | .Input { continue }
+        let start = def[id]
+        let where = NIL
+        if !(n.rep is .F64) {
+            for reg in [3u32,5,12,13,14,15] {
+                if busy[reg] < start { where = reg; break }
+            }
+        }
+        if where == NIL {
+            for reg in 18u32..32 {
+                if busy[reg] < start { where = reg; break }
+            }
+        }
+        if where == NIL {
+            for reg in 32u32..busy.len().to_u32() {
+                if busy[reg] < start { where = reg; break }
+            }
+            if where == NIL { where = busy.len().to_u32(); busy.push(0); out.spill += 1 }
+        }
+        if where < 16 { out.saved |= 1u32 << where }
+        out.loc[id] = where
+        busy[where] = std.num.max(start,out.last[id])
+    }
+    move out
+}

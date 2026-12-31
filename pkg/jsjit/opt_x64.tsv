@@ -1,0 +1,122 @@
+01f0	add    %esi,%eax
+09f0	or     %esi,%eax
+0f92c00c02	setb   %al; or     $0x2,%al
+0f93c00c02	setae  %al; or     $0x2,%al
+0f94c00c02	sete   %al; or     $0x2,%al
+0f95c00c02	setne  %al; or     $0x2,%al
+0f96c00c02	setbe  %al; or     $0x2,%al
+0f97c00c02	seta   %al; or     $0x2,%al
+0f9cc00c02	setl   %al; or     $0x2,%al
+0f9dc00c02	setge  %al; or     $0x2,%al
+0f9ec00c02	setle  %al; or     $0x2,%al
+0f9fc00c02	setg   %al; or     $0x2,%al
+21f0	and    %esi,%eax
+29f0	sub    %esi,%eax
+31f0	xor    %esi,%eax
+39f0	cmp    %esi,%eax
+3d34120000	cmp    $0x1234,%eax
+4109f2	or     %esi,%r10d
+4154	push   %r12
+4155	push   %r13
+4156	push   %r14
+4157	push   %r15
+415c	pop    %r12
+415d	pop    %r13
+415e	pop    %r14
+415f	pop    %r15
+4183f801	cmp    $0x1,%r8d
+4189c20fafc6	mov    %eax,%r10d; imul   %esi,%eax
+4189c24989d399f7fe89d04c89da85c0	mov    %eax,%r10d; mov    %rdx,%r11; cltd; idiv   %esi; mov    %edx,%eax; mov    %r11,%rdx; test   %eax,%eax
+41ffc8	dec    %r8d
+423b34d2	cmp    (%rdx,%r10,8),%esi
+4409d6	or     %r10d,%esi
+4585d2	test   %r10d,%r10d
+4801f0	add    %rsi,%rax
+4801f0483d34120000	add    %rsi,%rax; cmp    $0x1234,%rax
+4801f0488b44c208	add    %rsi,%rax; mov    0x8(%rdx,%rax,8),%rax
+480534120000	add    $0x1234,%rax
+4809f0	or     %rsi,%rax
+4831c648c1ee304989c249c1ea304181f234120000	xor    %rax,%rsi; shr    $0x30,%rsi; mov    %rax,%r10; shr    $0x30,%r10; xor    $0x1234,%r10d
+4839f0	cmp    %rsi,%rax
+4881c434120000	add    $0x1234,%rsp
+4881ec34120000	sub    $0x1234,%rsp
+4883c801	or     $0x1,%rax
+4883f6014839f0	xor    $0x1,%rsi; cmp    %rsi,%rax
+488974c208	mov    %rsi,0x8(%rdx,%rax,8)
+4889842434120000	mov    %rax,0x1234(%rsp)
+4889b42434120000	mov    %rsi,0x1234(%rsp)
+4889b4c234120000	mov    %rsi,0x1234(%rdx,%rax,8)
+4889d8	mov    %rbx,%rax
+4889de	mov    %rbx,%rsi
+488b04c2	mov    (%rdx,%rax,8),%rax
+488b74c210	mov    0x10(%rdx,%rax,8),%rsi
+488b842434120000	mov    0x1234(%rsp),%rax
+488b84c234120000	mov    0x1234(%rdx,%rax,8),%rax
+488bb42434120000	mov    0x1234(%rsp),%rsi
+4901f24939ca	add    %rsi,%r10; cmp    %rcx,%r10
+4939c2	cmp    %rax,%r10
+493b8134120000	cmp    0x1234(%r9),%rax
+49898134120000	mov    %rax,0x1234(%r9)
+4989b134120000	mov    %rsi,0x1234(%r9)
+4989cb89f1	mov    %rcx,%r11; mov    %esi,%ecx
+4989da	mov    %rbx,%r10
+4989dc	mov    %rbx,%r12
+498b8134120000	mov    0x1234(%r9),%rax
+498bb134120000	mov    0x1234(%r9),%rsi
+49ff8134120000	incq   0x1234(%r9)
+4c09c0c3	or     %r8,%rax; ret
+4c89942434120000	mov    %r10,0x1234(%rsp)
+4c89a42434120000	mov    %r12,0x1234(%rsp)
+4c89d9	mov    %r11,%rcx
+4c89e8	mov    %r13,%rax
+4c89ee	mov    %r13,%rsi
+4c8b942434120000	mov    0x1234(%rsp),%r10
+4c8ba42434120000	mov    0x1234(%rsp),%r12
+4c8d50024939ca	lea    0x2(%rax),%r10; cmp    %rcx,%r10
+4d899134120000	mov    %r10,0x1234(%r9)
+4d89a134120000	mov    %r12,0x1234(%r9)
+4d89ea	mov    %r13,%r10
+4d89ec	mov    %r13,%r12
+4d8b9134120000	mov    0x1234(%r9),%r10
+4d8ba134120000	mov    0x1234(%r9),%r12
+53	push   %rbx
+55	push   %rbp
+5b	pop    %rbx
+5d	pop    %rbp
+660f2ec0	ucomisd %xmm0,%xmm0
+660f2ec1	ucomisd %xmm1,%xmm0
+66480f6ec0	movq   %rax,%xmm0
+66480f6ec6	movq   %rsi,%xmm0
+66480f7ec0	movq   %xmm0,%rax
+66480f7ec6	movq   %xmm0,%rsi
+66490f6ec2	movq   %r10,%xmm0
+66490f6ec4	movq   %r12,%xmm0
+66490f7ec2	movq   %xmm0,%r10
+66490f7ec4	movq   %xmm0,%r12
+664c0f6ef8	movq   %rax,%xmm15
+664c0f6efe	movq   %rsi,%xmm15
+664c0f7ef8	movq   %xmm15,%rax
+664c0f7efe	movq   %xmm15,%rsi
+664d0f6efa	movq   %r10,%xmm15
+664d0f6efc	movq   %r12,%xmm15
+664d0f7efa	movq   %xmm15,%r10
+664d0f7efc	movq   %xmm15,%r12
+807cc20400	cmpb   $0x0,0x4(%rdx,%rax,8)
+813cc234120000	cmpl   $0x1234,(%rdx,%rax,8)
+817cc21034120000	cmpl   $0x1234,0x10(%rdx,%rax,8)
+83feff	cmp    $0xffffffff,%esi
+85c0	test   %eax,%eax
+85f6	test   %esi,%esi
+89c0	mov    %eax,%eax
+89f0	mov    %esi,%eax
+89f6448b54c2084939ca	mov    %esi,%esi; mov    0x8(%rdx,%rax,8),%r10d; cmp    %rcx,%r10
+8b04c2	mov    (%rdx,%rax,8),%eax
+8b44c208	mov    0x8(%rdx,%rax,8),%eax
+8b44c210	mov    0x10(%rdx,%rax,8),%eax
+d3e0	shl    %cl,%eax
+d3e8	shr    %cl,%eax
+d3f8	sar    %cl,%eax
+f20f2ac0	cvtsi2sd %eax,%xmm0
+f20f2cf0f20f2ac6	cvttsd2si %xmm0,%esi; cvtsi2sd %esi,%xmm0
+f644c20508	testb  $0x8,0x5(%rdx,%rax,8)
+ffe0	jmp    *%rax

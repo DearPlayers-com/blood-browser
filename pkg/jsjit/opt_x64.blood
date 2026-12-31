@@ -1,0 +1,56 @@
+namespace jsjit
+
+/// SysV leaf optimizer encodings. Scratch/core registers below r8 except
+/// where explicitly extended by REX. Keep instruction selection in Blood.
+pub fn X64.gp(mut m:X64, dst:u32, src:u32) {
+    if dst == src { return }
+    m.emit([0x48 | ((src>>3)<<2).to_u8() | (dst>>3).to_u8(),0x89,
+        0xc0 | ((src&7)<<3).to_u8() | (dst&7).to_u8()])
+}
+
+/// MOVQ between a general register and an XMM lane (low 64 bits).
+pub fn X64.lane(mut m:X64, read:bool, reg:u32, xmm:u32) {
+    m.emit([0x66,0x48 | ((xmm>>3)<<2).to_u8() | (reg>>3).to_u8(),0x0f,
+        if read { 0x7e } else { 0x6e },0xc0 | ((xmm&7)<<3).to_u8() | (reg&7).to_u8()])
+}
+
+pub fn X64.spill(mut m:X64, read:bool, reg:u32, index:u32) {
+    m.emit([0x48 | ((reg>>3)<<2).to_u8(),if read { 0x8b } else { 0x89 },
+        0x84 | ((reg&7)<<3).to_u8(),0x24])
+    m.word(index*8)
+}
+
+pub fn X64.control(mut m:X64, read:bool, reg:u32, index:u32) {
+    m.emit([0x49 | ((reg>>3)<<2).to_u8(),if read { 0x8b } else { 0x89 },
+        0x81 | ((reg&7)<<3).to_u8()])
+    m.word(index*8)
+}
+
+pub fn X64.preserve(mut m:X64, saved:u32, restore:bool, size:u32) {
+    if restore { m.emit([0x48,0x81,0xc4]); m.word(size) }
+    for i in 0u32..16 {
+        let reg = if restore { 15-i } else { i }
+        if saved & (1u32 << reg) == 0 { continue }
+        if reg > 7 { m.bytes.push(0x41) }
+        m.bytes.push((if restore { 0x58u8 } else { 0x50u8 })+(reg&7).to_u8())
+    }
+    if !restore { m.emit([0x48,0x81,0xec]); m.word(size) }
+}
+
+pub fn X64.cc_bool(mut m:X64, cc:u8, base:u64) {
+    m.imm(0,base)
+    m.emit([0x0f,0x90+cc,0xc0,0x0c,2])
+}
+
+test "optimizer extended GP, SSE, stack and control moves" {
+    let m = X64.new()
+    m.gp(12,3)
+    m.lane(false,12,15)
+    m.lane(true,0,15)
+    m.spill(false,6,40)
+    m.control(true,10,40)
+    let want:Vec<u8> = [0x49,0x89,0xdc,0x66,0x4d,0x0f,0x6e,0xfc,0x66,0x4c,0x0f,0x7e,0xf8,
+        0x48,0x89,0xb4,0x24,0x40,1,0,0,0x4d,0x8b,0x91,0x40,1,0,0]
+    assert want.len() == m.bytes.len()
+    for i in 0..want.len() { assert want[i] == m.bytes[i] }
+}
