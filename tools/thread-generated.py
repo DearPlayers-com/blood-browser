@@ -27,13 +27,18 @@ def edit(locations, diagnostics=False):
                 # Preserve all body bytes (including multiline strings).
                 wiring = 'provide { jsjit.RunGenerated.Off } {'
                 if path == Path('pkg/app/main.blood') and name == 'main':
-                    wiring = 'provide { std.Unsafe } { provide { jsjit.GeneratedABI } { provide { jsjit.RunGenerated.Page } {'
+                    wiring = ('let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""\n'
+                              '    let enabled = mode is "" | "1" | "trace"\n'
+                              '    provide { std.Unsafe } { provide { jsjit.GeneratedABI } { '
+                              'provide { jsjit.RunGenerated.Page(enabled) } {')
                 j = i
                 while not lines[j].rstrip().endswith('{') and not re.search(r'\{\s*//', lines[j]):
                     assert not lines[j].rstrip().endswith('}'), (path, lines[j])
                     j += 1
                 k = next(k for k in range(j+1, len(lines)) if lines[k].startswith('}'))
-                if SERVICE in lines[j+1]:
+                if path == Path('pkg/app/main.blood') and name == 'main':
+                    j = next(t for t in range(j+1,k) if 'provide { std.sys.Host,' in lines[t])
+                if SERVICE in ''.join(lines[j+1:j+4]):
                     continue
                 lines.insert(k, '    ' + ' '.join('}' * wiring.count('provide')) + '\n')
                 lines.insert(j+1, '    ' + wiring + '\n')
@@ -87,9 +92,6 @@ def boundaries():
             lines.insert(k,'    }\n')
             lines.insert(i+1,'    provide { jsjit.RunGenerated.Off } {\n')
             counts['callback'] += 1
-        if p == Path('pkg/app/main.blood'):
-            lines.pop(5)
-            lines.insert(7,'    let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""\n    let enabled = mode is "" | "1" | "trace"\n    provide { std.Unsafe } { provide { jsjit.GeneratedABI } { provide { jsjit.RunGenerated.Page(enabled) } {\n')
         if ''.join(lines) != s:
             p.write_text(''.join(lines))
     print(counts, flush=True)
