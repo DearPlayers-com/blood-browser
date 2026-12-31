@@ -184,7 +184,8 @@ priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit
         pc < info.start || pc >= info.end { return false }
     if rt.tier.is_empty() { init_tier(mut rt) }
     rt.tier[0][35] = 1
-    if rt.tier[0][32] != 0 && rt.tier[0][28] != rt.realm { return false }
+    // EXPERIMENT, not for merge: a function's code is used whenever its own realm is current
+    // (checked above), instead of pinning the whole cache to the first realm that compiled.
     if heat {
         while rt.tier[3].len() <= n { rt.tier[3].push(0) }
         if rt.tier[3][n] > 3 {
