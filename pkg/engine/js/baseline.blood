@@ -7,6 +7,7 @@ pub fn baseline_start(mut rt: Runtime, args:u32) needs { jsjit.RunGenerated } fa
 pub struct Baseline {
     pub asm64: jsjit.X64 = jsjit.X64.new()
     pub instructions:u32 = 0
+    pub calls:bool = false
     pub start:u32 = 0
 }
 
@@ -615,11 +616,12 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     for _ in 0..4 { let _ = m.label() }
     let exits: Vec<u32> = Vec.with_capacity((f.end-f.start).to_u64()*4)
     let pc = f.start
+    let calls = false
     let count = 0u32
     while pc < f.end {
         if rt.code[pc]&128 != 0 && f.end-pc < 4 { return Baseline {} }
         let d = decode_base(rt,pc)
-        if d.op == SWITCH { return Baseline {} }
+        if d.op == CALL || d.op == BARE_CALL || d.op == INVOKE || d.op == NEW { calls = true }
         m.bind(pc-f.start)
         // Count the executing function even after native-to-native jumps.
         m.emit([0x49,0xff,0x81])
@@ -631,6 +633,13 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         if m.used(miss) { exits.push(miss); exits.push(pc); exits.push(shared+reason.to_u32()) }
         if m.used(poll) { exits.push(poll); exits.push(pc); exits.push(shared+4) }
         pc = d.next
+        // SWITCH exits through the normal hash probe. Its table is
+        // data, not bytecode: skip the pairs and leave them unbound.
+        if d.op == SWITCH {
+            let end = pc.to_u64()+2*(d.c.to_u64()+1)
+            if end > f.end { return Baseline {} }
+            pc = end.to_u32()
+        }
         count += 1
     }
     // Guard failures branch out of line. The hot path falls through.
@@ -649,7 +658,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         m.bytes.push(0xc3)
     }
     if !m.resolve() { return Baseline {} }
-    Baseline { asm64:move m, instructions:count, start:f.start }
+    Baseline { asm64:move m, instructions:count, calls, start:f.start }
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {

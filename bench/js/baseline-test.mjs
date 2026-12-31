@@ -36,6 +36,9 @@ const cases = [
   ['transition', '()=>{let n=0;for(let i=0;i<500;i++){let p={};p.x=i;n+=p.x}return n}'],
   ['builtin cooldown', '()=>{let m=new Map(),n=0;for(let i=0;i<500;i++){m.set(i,"AB");n+=m.get(i).toLowerCase().length}return n}'],
   ['scope spill', '(()=>{let '+Array.from({length:160},(_,i)=>'v'+i+'='+i).join(',')+';return ()=>{let t=v159;v159++;let n='+Array.from({length:160},(_,i)=>'v'+i).join('+')+';v159=t;return n}})()'],
+  ['switch', '()=>{let x=0;for(let i=0;i<200;i++){switch(i%8){case 0:x+=1;break;case 1:x+=3;case 2:x-=1;break;case 3:x+=7;break;case 4:x+=4;break;case 5:x-=2;break;default:x++}}return x}'],
+  ['switch strings', '()=>{let n=0;for(let i=0;i<100;i++){switch("key"+(i%7)){case "key0":n++;break;case "key1":n+=2;break;case "key2":n-=4;break;case "key3":n+=8;break;case "key4":n+=7;break;default:n+=3}}return n}'],
+  ['leaf-to-caller', '(()=>{function f(i){return i?1:2}function g(i){return f(i)+1}return ()=>{let t=0;for(let i=0;i<500;i++)t+=g(i);return t}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 try {
