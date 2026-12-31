@@ -48,6 +48,7 @@ priv fn run_batch(mut rt:js.Runtime,f:js.Value,n:u64,stress:bool)
         rt.tier[0][27] = 1
         defer js.release_tier(mut rt)
         for _ in 0..3 { let _ = rt.call_open(f,js.UNDEFINED,[])? }
+        let before = js.tier_attempts(rt)
         for i in 0..25 { rt.tier[0][i] = 0 }
         rt.tier[0][25] = 0
         rt.tier[0][26] = if stress { 1 } else { 0 }
@@ -65,6 +66,7 @@ priv fn run_batch(mut rt:js.Runtime,f:js.Value,n:u64,stress:bool)
             rt.top = root
             if !rt.same_value(result,expected) { fail rt.type_error("baseline result mismatch") }
         }
+        let attempts = js.tier_attempts(rt)-before
         let answer = rt.to_text(result)?
-        std.sys.Stdio.write_out("$answer\t${interp/n}\t${native/n}\t${rt.tier[0][30]}\t${rt.tier[0][31]}\t${rt.tier[0][29]}\t${rt.tier[0][0]}\t${rt.tier[0][20+0]}\t${rt.tier[0][20+1]}\t${rt.tier[0][20+2]}\t${rt.tier[0][20+3]}\t${rt.tier[0][20+4]}\t${rt.tier[0][25]}\t${rt.tier[0][9]}\t${rt.tier[0][10]}\n")?
+        std.sys.Stdio.write_out("$answer\t${interp/n}\t${native/n}\t${rt.tier[0][30]}\t${rt.tier[0][31]}\t${rt.tier[0][29]}\t$attempts\t${rt.tier[0][20+0]}\t${rt.tier[0][20+1]}\t${rt.tier[0][20+2]}\t${rt.tier[0][20+3]}\t${rt.tier[0][20+4]}\t${rt.tier[0][25]}\t${rt.tier[0][9]}\t${rt.tier[0][10]}\n")?
     }

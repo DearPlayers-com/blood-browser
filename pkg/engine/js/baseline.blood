@@ -430,7 +430,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     2
 }
 
-pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false) -> Baseline {
+pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
     let m = jsjit.X64.new()
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
     m.reserve_plan((f.end-f.start).to_u64())
@@ -445,7 +445,9 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false) -> Baseline {
         let d = decode_base(rt,pc)
         if d.op == SWITCH { return Baseline {} }
         m.bind(pc-f.start)
-        m.emit([0x49,0xff,0x01])
+        // Count the executing function even after native-to-native jumps.
+        m.emit([0x49,0xff,0x81])
+        m.word(352+function_id*32)
         let miss = m.label()
         let poll = m.label()
         let reason = lower_base(mut m,rt,f,pc,d,miss,poll)

@@ -125,6 +125,10 @@ mov [rbp-44],r11d
 mov DWORD PTR [rbp],-1
 mov [rbp+12],r12d
 mov [rbp+20],r13d
+# Count successful transfers (four control words per published function).
+mov r12,r13
+shl r12,2
+inc QWORD PTR [r9+r12*8+360]
 mov r12d,[r9+48]
 mov [rbp+8],r12d
 mov r12d,[r9+120]

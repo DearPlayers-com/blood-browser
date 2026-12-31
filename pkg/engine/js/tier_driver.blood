@@ -44,7 +44,7 @@ priv fn publish_stubs(mut cache:Vec<Vec<u64>>) -> bool needs { jsjit.RunGenerate
 priv fn release_cache(cache:Vec<Vec<u64>>) needs { jsjit.RunGenerated } {
     let i = 0u64
     while i < cache[4].len() {
-        jsjit.RunGenerated.release(cache[4][i],cache[4][i+1])
+        if cache[4][i] != 0 { jsjit.RunGenerated.release(cache[4][i],cache[4][i+1]) }
         i += 2
     }
 }
@@ -53,13 +53,16 @@ priv fn release_cache(cache:Vec<Vec<u64>>) needs { jsjit.RunGenerated } {
 /// only for decoded PCs and stay pinned until the whole run ends.
 priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     let f = rt.funcs[n]
-    if rt.code.len() > 1048576 || rt.tier[0][29] >= 8_388_608 { return }
+    if n > 262143 || rt.code.len() > 1048576 || rt.tier[0][29] >= 8_388_608 { return }
     let start = std.perf.now_ns()
-    let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling())
+    let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling(),n)
     rt.tier[0][30] += std.perf.now_ns()-start
     if plan.instructions == 0 { return }
     let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
     if p == 0 { return }
+    let counter = 44+n.to_u64()*4
+    while rt.tier[0].len() < counter+4 { rt.tier[0].push(0) }
+    rt.tier[0][counter+3] = rt.tier[4].len()
     rt.tier[0][38] += 1
     rt.tier[4].push(p)
     rt.tier[4].push(plan.asm64.bytes.len())
@@ -108,6 +111,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 
 
 pub fn release_tier(mut rt:Runtime) needs { jsjit.RunGenerated } {
+    rt.tier[0][0] = tier_attempts(rt)
     if rt.tier[0][27] == 0 {
         while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
         rt.host.jit_stats[9] += rt.tier[0][0]
@@ -151,7 +155,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             !rt.host.tools.recording_coverage && rt.realm == realm && pc >= info.start && pc < info.end
         if eligible && hot_edge {
             while rt.tier[3].len() <= n { rt.tier[3].push(0) }
-            if rt.tier[3][n] < 3 {
+            if rt.tier[3][n] > 3 {
+                rt.tier[3][n] -= 1
+                if rt.tier[3][n] == 3 { rt.tier[3][n] = 0 }
+            } else if rt.tier[3][n] < 3 {
                 rt.tier[3][n] += 1
                 if rt.tier[3][n] == 3 { tier_up(mut rt,n) }
             }
@@ -168,6 +175,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
             let control = std.mem.replace(mut rt.tier[0],[])
             control[39] += 1
+            control[45+n.to_u64()*4] += 1
             control[3] = depth-entry
             control[4] = rt.top.to_u64()
             control[5] = limit
@@ -208,7 +216,16 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 rt.host.jit_stats[last+1] += 1
                 stamp = rt.tier[0][36]
             }
-            rt.frames[rt.frames.len()-1].pc = (packet>>32).to_u32()
+            let live = rt.frames.len()-1
+            rt.frames[live].pc = (packet>>32).to_u32()
+            if reason != 0 {
+                let owner_id = rt.frames[live].func
+                let base = 44+owner_id.to_u64()*4
+                rt.tier[0][base+2] += 1
+                if rt.tier[0][base+2] >= 64 && rt.tier[0][base+2]*10 > rt.tier[0][base] {
+                    retire_tier(mut rt,owner_id,base)
+                }
+            }
             if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
             sampled += 1
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
@@ -239,4 +256,32 @@ priv fn profile_bucket(mut stats:Vec<u64>,pc:u32,op:u32,reason:u64) -> u64 {
     let overflow = 24u64+4096*4
     stats[overflow] = 0xffff_ffff_ffff
     overflow
+}
+
+/// Counter 41 accumulates completed trials; live trials count directly
+/// into their own slots. A fresh publication starts a new denominator.
+pub fn tier_attempts(rt:Runtime) -> u64 {
+    let count = rt.tier[0][41]
+    let i = 44u64
+    while i < rt.tier[0].len() { count += rt.tier[0][i]; i += 4 }
+    count
+}
+
+/// Only called on the Blood side of the entry boundary. Suspended
+/// activations carry absolute bytecode PCs, never machine return PCs.
+@cold
+priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated } {
+    let f = rt.funcs[n]
+    let index = rt.tier[0][counter+3]
+    for pc in f.start..f.end { rt.tier[2][pc] = 0 }
+    for i in 0..8 { rt.tier[1][n.to_u64()*8+i] = 0 }
+    let page = rt.tier[4][index]
+    let size = rt.tier[4][index+1]
+    rt.tier[4][index] = 0
+    jsjit.RunGenerated.release(page,size)
+    rt.tier[0][40] += 1
+    let attempts = rt.tier[0][counter]
+    rt.tier[0][41] += attempts
+    for i in 0..4 { rt.tier[0][counter+i] = 0 }
+    rt.tier[3][n] = 65539
 }
