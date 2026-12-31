@@ -12,8 +12,6 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.keys, mut b.keys)
     swap(mut a.stack, mut b.stack)
     swap(mut a.top, mut b.top)
-    swap(mut a.base, mut b.base)
-    swap(mut a.pc, mut b.pc)
     swap(mut a.frames, mut b.frames)
     swap(mut a.frame_slots, mut b.frame_slots)
     swap(mut a.frame_depth, mut b.frame_depth)

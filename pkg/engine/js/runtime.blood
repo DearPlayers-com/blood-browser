@@ -174,8 +174,6 @@ pub linear struct Runtime {
     pub stack: Vec<Value>
     /// First free place of `stack` while a native runs.
     pub top: u32
-    pub base: u32
-    pub pc: u32
     /// Only the active new_target roots, also used by legacy depth guards.
     pub frames: Vec<FrameRoot>
     pub frame_slots: Vec<Frame> = []
@@ -186,7 +184,7 @@ pub linear struct Runtime {
     priv kernels: Vec<u32> = []
     priv packet: Vec<u64> = []
     pub code: Vec<u32>
-    pub call_positions: Vec<(u32, u32)> = []
+    pub call_positions: Vec<u64> = []
     pub sites: Vec<Site> = []
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>

@@ -305,14 +305,14 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
                 let last = rt.handlers.len() - 1
                 let h = rt.handlers[last]
                 rt.handlers.truncate(last)
-                rt.leave_frames(h.frame.to_u64() + 1)
-                rt.frame_slots[h.frame].pc = h.pc
-                let frame = rt.frame_slots[h.frame]
+                rt.leave_frames((h.target >> 32) + 1)
+                rt.frame_slots[h.target >> 32].pc = h.target.to_u32()
+                let frame = rt.frame_slots[h.target >> 32]
                 rt.realm = frame.realm
                 rt.top = frame.base + rt.funcs[frame.func].regs
                 rt.stack[frame.base + 1] = h.env
-                rt.stack[h.dst] = e.v
-                if h.cleanup { rt.stack[h.dst + 1] = FALSE }
+                rt.stack[h.destination()] = e.v
+                if h.is_cleanup() { rt.stack[h.destination() + 1] = FALSE }
             }
         }
     }
@@ -843,7 +843,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     c += frame.first_site
                     let o = rt.stack[base + b]
                     let param = rt.sites[c].parameter.to_u32()
-                    b = rt.sites[c].scratch.to_u32()
+                    b = rt.sites[c].scratch.to_u8().to_u32()
                     let function = if o.is_object() && rt.sites[c].inline_offset != 0 &&
                         rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() {
                         Value { bits: rt.heap[o.ix() + rt.sites[c].inline_offset] }
@@ -1063,14 +1063,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     let last = rt.handlers.len() - 1
                     let h = rt.handlers[last]
                     rt.handlers.truncate(last)
-                    if !h.cleanup { continue }
-                    rt.stack[h.dst] = v
-                    rt.stack[h.dst + 1] = mode
-                    rt.stack[h.dst + 2] = Value.raw(b.to_u64())
-                    rt.stack[h.dst + 3] = Value.raw(c.to_u64())
-                    rt.stack[h.dst + 4] = rt.stack[base]
+                    if !h.is_cleanup() { continue }
+                    rt.stack[h.destination()] = v
+                    rt.stack[h.destination() + 1] = mode
+                    rt.stack[h.destination() + 2] = Value.raw(b.to_u64())
+                    rt.stack[h.destination() + 3] = Value.raw(c.to_u64())
+                    rt.stack[h.destination() + 4] = rt.stack[base]
                     rt.stack[base + 1] = h.env
-                    pc = h.pc
+                    pc = h.target.to_u32()
                     diverted = true
                     break
                 }
@@ -1126,7 +1126,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             }
             TRY | FINALLY => {
                 let env = rt.stack[base + 1]
-                rt.handlers.push(Handler { frame: fi.to_u32(), pc: b, env, dst, cleanup: op == FINALLY })
+                rt.handlers.push(make_handler(fi, b, env, dst, op == FINALLY))
             }
             END_TRY => {
                 if rt.handlers.len() > frame.handler { rt.handlers.truncate(rt.handlers.len() - 1) }
