@@ -271,10 +271,11 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         m.slot(false,0,a)
     } else if op == RET {
         bail(mut m,pc,0)
-    } else if op == SCOPED && b < 16 && c < ENV_INLINE && f.regs > 1 {
+    } else if (op == SCOPED || op == SET_SCOPED) && b < 16 && c < ENV_INLINE && f.regs > 1 {
+        let levels = if op == SCOPED { b } else { b>>1 }
         m.slot(true,0,1)
         m.emit([0x89,0xc0])
-        for _ in 0u32..b {
+        for _ in 0u32..levels {
             heap_add(mut m,2,miss)
             m.emit([0x8b,0x04,0xc2])
         }
@@ -282,7 +283,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         m.imm(6,EMPTY.bits)
         m.emit([0x48,0x39,0x34,0xc2])
         m.jump(4,miss)
-        transfer_slot(mut m,a,true)
+        transfer_slot(mut m,a,op == SCOPED)
     } else if (op == GET || op == PUT || op == INDEX || op == SETINDEX) && b < f.regs {
         m.slot(true,0,b)
         check_tag(mut m,false,TAG_OBJECT)
@@ -357,7 +358,17 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
             m.slot(true,0,a)
             m.imm(6,if op == JEMPTY { EMPTY.bits } else if op == JF { FALSE.bits } else { TRUE.bits })
             m.emit([0x48,0x39,0xf0])
-            if op == JEMPTY { m.jump(5,skip) } else { m.jump(5,miss) }
+            if op == JEMPTY { m.jump(5,skip) } else {
+                let take = m.label()
+                m.jump(4,take)
+                m.emit([0x48,0x83,0xf6,1,0x48,0x39,0xf0])
+                m.jump(4,skip)
+                check_tag(mut m,false,TAG_INT)
+                m.jump(5,miss)
+                m.emit([0x85,0xc0])
+                m.jump(if op == JF { 5 } else { 4 },skip)
+                m.bind(take)
+            }
         }
         if b < d.next {
             m.emit([0x41,0x83,0xf8,1])
@@ -459,6 +470,38 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
             let strict = rt.funcs[frame.func].strict
             assign_property(mut rt,o,key,v,strict)?
         }
+    } else if op == SET_SCOPED || op == SCOPED {
+        let levels = if op == SCOPED { b } else { b>>1 }
+        let at = env_slot(rt,scope_out(rt,rt.stack[base+1],levels),c)
+        if (op == SCOPED || b&1 == 0) && rt.val(at).is_empty() {
+            fail rt.reference_error("Cannot access before initialization")
+        }
+        if op == SCOPED { rt.stack[dst] = rt.val(at) } else { rt.heap[at] = rt.stack[dst].bits }
+    } else if op == ENV {
+        let parent = rt.stack[dst]
+        rt.stack[dst] = new_scope(mut rt,parent,b,c)
+    } else if op == LEAVE {
+        rt.stack[dst] = rt.val(rt.stack[dst].ix()+2)
+    } else if op == NEW {
+        charge_base(mut rt)?
+        let f = rt.stack[base+b]
+        let kind = rt.class_of(f)
+        if kind == CLASS_FUNCTION {
+            let depth = rt.handlers.len()
+            push_frame(mut rt,base+b,c,f,dst)?
+            let result = run_frames(mut rt,1,depth)?
+            rt.realm = frame.realm
+            rt.top = base + rt.funcs[frame.func].regs
+            rt.stack[dst] = result
+        } else if kind == CLASS_NATIVE {
+            let result = native_window(mut rt,f,base+b+2,c,f)?
+            rt.stack[dst] = result
+        } else {
+            let from = (base+b+2).to_u64()
+            let args = rt.stack.slice(from,from+c.to_u64())
+            let result = rt.construct(f,args)?
+            rt.stack[dst] = result
+        }
     } else if op == CLEAR {
         for i in 0u32..b { rt.stack[dst+i] = if c == 0 { UNDEFINED } else { EMPTY } }
     } else if op == ARRAY {
@@ -502,7 +545,8 @@ priv fn step_base(mut rt:Runtime, pc:u32) -> Value fails { Throw } {
         }
         slow_op(mut rt,frame,op,dst,b,c)?
     } else if op == INDEX || op == SETINDEX || op == ITER || op == NEXT || op == CLOSE_ITER ||
-        op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
+        op == NAME_VALUE || op == SPREAD || op == COPY || op == UNPACK || op == CALL_LIST ||
+        op == TO_KEY || op == TO_TEXT || op == REENV || op == UN || op == OBJECT || op == UPDATE || op == DEFINE || op == CHECK || op == SCOPE || op == AS_NUM {
         slow_op(mut rt,frame,op,dst,b,c)?
     } else if op == CALL || op == BARE_CALL || op == INVOKE {
         let window = base+b
