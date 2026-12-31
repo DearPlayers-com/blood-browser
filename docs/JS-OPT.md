@@ -1,8 +1,9 @@
-# JavaScript optimizing tier: executable SSA, not machine code
+# JavaScript optimizing tier: SSA and reference execution
 
-This is an experimental front end. It installs no code in pages. The normal
-dispatcher, frame layout, baseline and jsjit are unchanged. The public entry
-points in pkg/engine/js/opt*.blood require no services. Build on a **quiescent**
+For the Linux x64 backend, current results and opt-in instructions see
+[JS-OPT-X64.md](JS-OPT-X64.md). The SSA builder, passes and assembler
+require no services. Reference execution now uses the integrated VM's
+jsjit.RunGenerated service; provide jsjit.RunGenerated.Off in tests. Build on a **quiescent**
 runtime with a compiled function, not concurrently with mutation of its heap.
 
     let feedback = js.OptFeedback {}
@@ -85,15 +86,15 @@ The driver resumes with run_frames. No native return address is part of a map.
 
 Small same-realm normal functions, arrows and methods may expand under
 identity, stack, realm and coverage restrictions. This first implementation
-has one level, at most 16 decoded operations, at most 64 registers and only
-straight-line, effect-free callee lowerings. Bailouts inside them have real
+has an immediate straight-line path (16 decoded operations, 64 registers)
+and a budgeted if-conversion path described in the backend notes. Bailouts inside them have real
 child states. It doesn't special-case any named function. Strict tail calls
 that need frame replacement remain VM work. Calls debit fuel and publish
 the caller before a poll. Backedges publish post-operation registers on a
 poll; the common path does not spill the whole register file.
 
 Call and Generic are barriers: materialize every register, execute the
-baseline slow step or an ordinary slow_op and reload into fresh SSA names.
+integrated single-step dispatcher and reload into fresh SSA names.
 When the lower tier owns non-local control it may finish the activation.
 This includes switching, some iterator paths, and exception unwinding.
 Very large window × code products use a single generic continuation to cap
@@ -120,7 +121,7 @@ failure is reported separately from a successful return and a plain handoff.
   inlined exits across call setup. Repeat simplification; mark live from
   effects, guards, frame states and poll maps. Dead nodes retain stable IDs.
 
-## What a backend must supply
+## Backend contract
 
 Build live intervals over scheduled blocks, including every state use. Lower
 phis as parallel edge moves with cycle breaking. Coalesce boxes/unboxes;
@@ -137,10 +138,10 @@ Never debit an instruction twice. Add code-generation/realm invalidation,
 root or relocate embedded values, and provide immutable snapshots of the
 compiler inputs and a publication protocol before running on a worker.
 The current compiler borrows Runtime read-only; only its detached graph
-passes are independent of Runtime. There is no tier policy, installation,
-register allocator, machine code, or measured speedup here.
+passes are independent of Runtime. This document describes the front end;
+the backend is opt-in and compilation is currently synchronous.
 
-## Differential validation and guard census
+## Original front-end differential validation and guard census
 
 From the repository root with Blood 0.0.21:
 
@@ -190,7 +191,7 @@ kernels. The runner also prints dynamic checks/generic steps/inline entries/
 resume PC for the three root invocations (4294967295 = no explicit guard
 handoff; a slow step can itself finish the activation).
 
-### Observed on Linux x86-64, Blood 0.0.21, baseline 165c7d3
+### Historical measurements on Linux x86-64, Blood 0.0.21, baseline 165c7d3
 
 All 21 matched. Dashes mean no JS backedge in the census, not free
 execution. The last column is sampled OSR entries / guards actually
