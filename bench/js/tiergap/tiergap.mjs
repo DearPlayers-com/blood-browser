@@ -135,7 +135,8 @@ const table = {};
 for (const n of names) {
   table[n] = {};
   for (const l of labels) {
-    const xs = runs.filter((r) => r.label === l && r.kernels && r.kernels[n] && !r.kernels[n].error).map((r) => r.kernels[n]);
+    // A repeat that threw, logged a page error or returned a wrong value is kept in `runs` and out of the timings.
+    const xs = runs.filter((r) => r.label === l && r.kernels && r.kernels[n] && !r.kernels[n].error && !r.kernels[n].errors.length).map((r) => r.kernels[n]);
     table[n][l] = xs.length
       ? { steady: median(xs.map((x) => x.steady)), first: median(xs.map((x) => x.first)), checksum: [...new Set(xs.map((x) => x.checksum))], n: xs.length }
       : null;
@@ -177,7 +178,7 @@ if (ref && labels.includes(ref)) {
 console.log('\n## Warm-up curves, ms per call at rounds ' + pick.map((i) => i + 1).join(', ') + ' (first repeat)');
 for (const n of names) {
   for (const l of labels) {
-    const r = runs.find((x) => x.rep === 0 && x.label === l && x.kernels && x.kernels[n] && !x.kernels[n].error);
+    const r = runs.find((x) => x.rep === 0 && x.label === l && x.kernels && x.kernels[n] && !x.kernels[n].error && !x.kernels[n].errors.length);
     if (r) console.log(`${n}\t${l}\t` + pick.map((i) => fmt(r.kernels[n].curve[i])).join('\t'));
   }
 }
