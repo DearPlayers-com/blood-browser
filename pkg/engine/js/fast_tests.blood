@@ -942,3 +942,23 @@ test "sort checks the captured selector after a slow comparison" {
         run('score')
     """, "231:123")?
 }
+
+test "warmed some regexp predicate counts native roots at the stack limit" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let f = rt.eval_script("""
+        function make(re){return x=>re.test(x)}
+        let f=make(/b/i), a=['a','B']; a.some(f); f
+    """, "some")?
+    let array = rt.eval_script("a", "array")?
+    let some = rt.get_str(array, "some")?
+    // apply's native window, array_callback's three roots, then the
+    // callback window and registers. Even one slot short must throw.
+    let need = rt.top + 3 + 3 + 5 + rt.funcs[rt.hidden(f, 0).ix()].regs
+    rt.refuel()
+    rt.max_stack = need - 1
+    let result = try rt.call(some, array, [f])
+    rt.max_stack = need
+    assert result.is_err()
+    assert rt.call(some, array, [f])? == TRUE
+}
